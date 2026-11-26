@@ -1,3 +1,16 @@
+# AnySpace
+
+The remote desktop client of Narai Hospitality Group, for use inside the company. It is
+[RustDesk](https://github.com/rustdesk/rustdesk) 1.5.3 with our name, icon, logo, colours and font,
+under the same licence (AGPL-3.0, see `LICENCE`). RustDesk is the work of its authors; this build
+is not made or endorsed by them.
+
+What differs from RustDesk 1.5.3 is the difference between this branch (`anyspace`) and the
+`1.5.3` tag. Icons and logos are drawn by `res/anyspace/make_assets.py`. The font is IBM Plex
+(SIL OFL, `flutter/assets/fonts/IBMPlex-OFL.txt`).
+
+---
+
 <p align="center">
   <img src="res/logo-header.svg" alt="RustDesk - Your remote desktop"><br>
   <a href="#raw-steps-to-build">Build</a> •

@@ -63,7 +63,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        buildLeftPane(context),
+        Theme(
+          data: _sidePaneTheme(),
+          child: Builder(builder: (context) => buildLeftPane(context)),
+        ),
         if (!isIncomingOnly) const VerticalDivider(width: 1),
         if (!isIncomingOnly) Expanded(child: buildRightPane(context)),
       ],
@@ -75,16 +78,30 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         block: _block, mask: true, use: canBeBlocked, child: child);
   }
 
+  /// AnySpace: the left pane is Narai Green with cream text in both themes.
+  ThemeData _sidePaneTheme() {
+    final base = MyTheme.darkTheme;
+    TextStyle? cream(TextStyle? s) => s?.copyWith(color: MyTheme.cream);
+    return base.copyWith(
+      colorScheme: base.colorScheme
+          .copyWith(background: MyTheme.accent, onBackground: MyTheme.cream),
+      textTheme: base.textTheme.copyWith(
+        titleLarge: cream(base.textTheme.titleLarge),
+        titleMedium: cream(base.textTheme.titleMedium),
+        titleSmall: cream(base.textTheme.titleSmall),
+        bodyLarge: cream(base.textTheme.bodyLarge),
+        bodyMedium: cream(base.textTheme.bodyMedium),
+        bodySmall: cream(base.textTheme.bodySmall),
+      ),
+      iconTheme: const IconThemeData(color: MyTheme.cream),
+    );
+  }
+
   Widget buildLeftPane(BuildContext context) {
     final isIncomingOnly = bind.isIncomingOnly();
     final isOutgoingOnly = bind.isOutgoingOnly();
     final children = <Widget>[
       if (!isOutgoingOnly) buildPresetPasswordWarning(),
-      if (bind.isCustomClient())
-        Align(
-          alignment: Alignment.center,
-          child: loadPowered(context),
-        ),
       Align(
         alignment: Alignment.center,
         child: loadLogo(),
@@ -142,7 +159,25 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                     children: children,
                   ),
                 ),
-                Expanded(child: Container())
+                Expanded(child: Container()),
+                // AnySpace: whose build this is, and what it is built on (AGPL).
+                Padding(
+                  padding: const EdgeInsets.only(left: 20, right: 12, bottom: 10),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Narai Hospitality Group',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(fontSize: 11)),
+                        if (bind.isCustomClient()) loadPowered(context),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
             if (isOutgoingOnly)
@@ -196,7 +231,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         children: [
           Container(
             width: 2,
-            decoration: const BoxDecoration(color: MyTheme.accent),
+            decoration: const BoxDecoration(color: MyTheme.ginger),
           ).marginOnly(top: 5),
           Expanded(
             child: Padding(
@@ -303,7 +338,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           Container(
             width: 2,
             height: 52,
-            decoration: BoxDecoration(color: MyTheme.accent),
+            decoration: BoxDecoration(color: MyTheme.ginger),
           ),
           Expanded(
             child: Padding(

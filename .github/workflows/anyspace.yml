@@ -1,0 +1,22 @@
+name: AnySpace build
+
+# The Narai Hospitality Group build: Windows x64, macOS Intel and Apple Silicon, unsigned.
+# The installers are published on the "anyspace-test" pre-release of this repository.
+on:
+  push:
+    branches: [anyspace]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: anyspace-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/flutter-build.yml
+    with:
+      upload-artifact: true
+      upload-tag: "anyspace-test"

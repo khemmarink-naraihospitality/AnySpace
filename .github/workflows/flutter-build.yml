@@ -504,7 +504,7 @@ jobs:
         # Building the arm64 template on the native arm64 runner makes the ARM
         # package available: the build agents are x64 and cannot run
         # preprocess.py against an ARM exe.
-        if: env.UPLOAD_ARTIFACT == 'true'
+        if: false # AnySpace
         run: |
           git checkout -- res/msi
           cp -r ./rustdesk ./rustdesk-msi-template

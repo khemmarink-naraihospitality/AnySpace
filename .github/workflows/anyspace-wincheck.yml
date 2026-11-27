@@ -1,0 +1,61 @@
+name: AnySpace Windows check
+
+# Tries the published Windows installer on a real Windows machine: silent install, then
+# starting the installed app, and (separately) the double-click portable run. Results are
+# written as annotations.
+on:
+  push:
+    branches: [anyspace-wincheck]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-2022
+    steps:
+      - name: Silent install and start
+        shell: pwsh
+        run: |
+          function Note($m) { Write-Host "::notice::$m" }
+          $exe = "$env:RUNNER_TEMP\AnySpace_V1.exe"
+          Invoke-WebRequest https://nhgspace.com/download/AnySpace_V1.exe -OutFile $exe
+          Note "downloaded $((Get-Item $exe).Length) bytes, sha256 $((Get-FileHash $exe).Hash.ToLower().Substring(0,16))"
+          $t = Get-Date
+          Start-Process -FilePath $exe -ArgumentList '--silent-install'
+          $dir = "$env:ProgramFiles\AnySpace"
+          while (-not (Test-Path "$dir\AnySpace.exe") -and ((Get-Date) - $t).TotalSeconds -lt 180) { Start-Sleep 3 }
+          Start-Sleep 20
+          Note "installed exe: $(Test-Path "$dir\AnySpace.exe") after $([int]((Get-Date) - $t).TotalSeconds)s; files: $((Get-ChildItem $dir -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ', ')"
+          $svc = Get-Service | Where-Object { $_.Name -like '*AnySpace*' -or $_.DisplayName -like '*AnySpace*' }
+          Note "services: $(($svc | ForEach-Object { "$($_.Name)=$($_.Status)" }) -join ', ')"
+          if (Test-Path "$dir\AnySpace.exe") { Start-Process "$dir\AnySpace.exe"; Start-Sleep 25 }
+          $p = Get-Process | Where-Object { $_.Path -like "$dir\*" -or $_.ProcessName -like '*AnySpace*' }
+          Note "processes: $(($p | ForEach-Object { "$($_.ProcessName)#$($_.Id) [$($_.MainWindowTitle)]" }) -join ', ')"
+          $err = Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$t; Id=1000,1001,1026} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'AnySpace|rustdesk' }
+          Note "crash events: $(if ($err) { ($err | Select-Object -First 3 | ForEach-Object { $_.Message -replace '\s+', ' ' }) -join ' || ' } else { 'none' })"
+          $logs = Get-ChildItem "$env:APPDATA\AnySpace\log","C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\AnySpace\log" -Recurse -File -ErrorAction SilentlyContinue
+          Note "log errors: $((($logs | ForEach-Object { Select-String -Path $_.FullName -Pattern 'ERROR' | Select-Object -First 2 | ForEach-Object { $_.Line -replace '\s+', ' ' } }) | Select-Object -First 4) -join ' || ')"
+          $d = Get-MpThreatDetection -ErrorAction SilentlyContinue
+          Note "defender detections: $(if ($d) { ($d | ForEach-Object { "$($_.ThreatID): $($_.Resources -join ';')" }) -join ' | ' } else { 'none' })"
+
+  portable:
+    runs-on: windows-2022
+    steps:
+      - name: Double-click run
+        shell: pwsh
+        run: |
+          function Note($m) { Write-Host "::notice::$m" }
+          $exe = "$env:RUNNER_TEMP\AnySpace_V1.exe"
+          Invoke-WebRequest https://nhgspace.com/download/AnySpace_V1.exe -OutFile $exe
+          $t = Get-Date
+          Start-Process -FilePath $exe
+          Start-Sleep 45
+          $p = Get-Process | Where-Object { $_.ProcessName -match 'rustdesk|AnySpace' }
+          Note "processes: $(($p | ForEach-Object { "$($_.ProcessName)#$($_.Id) [$($_.MainWindowTitle)] $($_.Path)" }) -join ', ')"
+          Note "extracted: $((Get-ChildItem "$env:LOCALAPPDATA\rustdesk" -ErrorAction SilentlyContinue | Measure-Object).Count) items in LOCALAPPDATA\rustdesk"
+          $err = Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$t; Id=1000,1001,1026} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'AnySpace|rustdesk' }
+          Note "crash events: $(if ($err) { ($err | Select-Object -First 3 | ForEach-Object { $_.Message -replace '\s+', ' ' }) -join ' || ' } else { 'none' })"
+          $d = Get-MpThreatDetection -ErrorAction SilentlyContinue
+          Note "defender detections: $(if ($d) { ($d | ForEach-Object { "$($_.ThreatID): $($_.Resources -join ';')" }) -join ' | ' } else { 'none' })"

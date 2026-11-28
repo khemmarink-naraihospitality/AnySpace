@@ -20,7 +20,7 @@ jobs:
         run: |
           function Note($m) { Write-Host "::notice::$m" }
           $exe = "$env:RUNNER_TEMP\AnySpace_V1.exe"
-          Invoke-WebRequest https://nhgspace.com/download/AnySpace_V1.exe -OutFile $exe
+          Invoke-WebRequest https://github.com/khemmarink-naraihospitality/AnySpace/releases/download/anyspace-test/rustdesk-1.5.3-x86_64.exe -OutFile $exe
           Note "downloaded $((Get-Item $exe).Length) bytes, sha256 $((Get-FileHash $exe).Hash.ToLower().Substring(0,16))"
           $t = Get-Date
           Start-Process -FilePath $exe -ArgumentList '--silent-install'
@@ -48,7 +48,7 @@ jobs:
         run: |
           function Note($m) { Write-Host "::notice::$m" }
           $exe = "$env:RUNNER_TEMP\AnySpace_V1.exe"
-          Invoke-WebRequest https://nhgspace.com/download/AnySpace_V1.exe -OutFile $exe
+          Invoke-WebRequest https://github.com/khemmarink-naraihospitality/AnySpace/releases/download/anyspace-test/rustdesk-1.5.3-x86_64.exe -OutFile $exe
           $t = Get-Date
           Start-Process -FilePath $exe
           Start-Sleep 45

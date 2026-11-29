@@ -49,18 +49,23 @@ jobs:
           Note "win: downloaded AnySpace-install.exe, $((Get-Item $exe).Length) bytes, sha256 $((Get-FileHash $exe).Hash.ToLower().Substring(0,16))"
           # The mark a browser puts on a download, so Windows treats it as one.
           Set-Content -Path $exe -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`nReferrerUrl=https://nhgspace.com/download`r`nHostUrl=https://nhgspace.com/download/AnySpace-install.exe"
-          $before = @(TopWindows)
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
           Start-Process explorer.exe -ArgumentList "`"$exe`""
           $t = Get-Date; $win = $null; $warned = $false
-          while (((Get-Date) - $t).TotalSeconds -lt 120) {
+          while (((Get-Date) - $t).TotalSeconds -lt 150) {
             Start-Sleep 3
             $win = FindWindow 'AnySpace - Install'
             if ($win) { break }
-            $new = @(TopWindows | Where-Object { $before -notcontains $_ })
-            if ($new.Count -and -not $warned) {
-              $warned = $true; Start-Sleep 2; Shot "$env:SHOTS\w1-warning.png"
-              Note "win: new windows before the installer: $($new -join ' | ')"
-              foreach ($n in 'More info', 'Run anyway', 'Run') { if (PressNamed $n) { Note "win: pressed $n"; Start-Sleep 3 } }
+            if (-not $warned -and ((Get-Date) - $t).TotalSeconds -gt 8) {
+              $warned = $true
+              Shot "$env:SHOTS\w1-smartscreen.png"
+              Note "win: windows while waiting: $((TopWindows) -join ' | ')"
+              $a = PressNamed 'More info'; Start-Sleep 3
+              if (-not $a) { ClickAt 298 228; Start-Sleep 3 }
+              Shot "$env:SHOTS\w1b-more-info.png"
+              $b = PressNamed 'Run anyway'
+              if (-not $b) { ClickAt 596 554 }
+              Note "win: SmartScreen: More info found by name $a, Run anyway found by name $b"
             }
           }
           if (-not $win) { Shot "$env:SHOTS\w2-no-install-window.png"; Note "win: the install window did not appear"; exit 1 }
@@ -143,6 +148,7 @@ jobs:
           $t = Get-Date
           while ((Get-Service AnySpace -ErrorAction SilentlyContinue).Status -ne 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 180) { Start-Sleep 3 }
           Start-Sleep 15
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
           if (-not (Get-Process AnySpace -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0)) { Start-Process "$env:ProgramFiles\AnySpace\AnySpace.exe" }
           Start-Sleep 20; Shot "$env:SHOTS\wc-main.png"
           Note "winctl: service $((Get-Service AnySpace -ErrorAction SilentlyContinue).Status) after $([int]((Get-Date) - $t).TotalSeconds)s; windows: $((TopWindows) -join ' | ')"
@@ -173,8 +179,8 @@ jobs:
           set +e
           note() { echo "::notice::$*"; echo "$*" >> "$NOTES"; }
           note "$ME: macOS $(sw_vers -productVersion) on $(uname -m)"
-          dmg="$RUNNER_TEMP/$DMG"; curl -sSfL -o "$dmg" "$SITE/$DMG"
-          note "$ME: downloaded $DMG, $(stat -f%z "$dmg") bytes, sha256 $(shasum -a 256 "$dmg" | cut -c1-16)"
+          dmg="$RUNNER_TEMP/$DMG"; curl -sSfL -o "$dmg" "https://github.com/$REPO/raw/e2e-files/$DMG"
+          note "$ME: downloaded the candidate $DMG, $(stat -f%z "$dmg") bytes, sha256 $(shasum -a 256 "$dmg" | cut -c1-16)"
           hdiutil attach "$dmg" > "$RUNNER_TEMP/attach.txt"; vol=$(grep -o '/Volumes/.*' "$RUNNER_TEMP/attach.txt" | head -1)
           open "$vol"; sleep 8; screencapture -x "$SHOTS/m1-disk-image.png"
           ditto "$vol/AnySpace.app" /Applications/AnySpace.app
@@ -189,11 +195,13 @@ jobs:
           note "$ME: Gatekeeper now: $(spctl --status 2>&1)"
           xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;" /Applications/AnySpace.app
           note "$ME: assessment: $(spctl -a -vv /Applications/AnySpace.app 2>&1 | tr '\n' ' ')"
-          open /Applications/AnySpace.app || true; sleep 10; screencapture -x "$SHOTS/m2-not-opened.png"
+          nohup open /Applications/AnySpace.app >/dev/null 2>&1 &
+          sleep 12; screencapture -x "$SHOTS/m2-not-opened.png"
           note "$ME: running after the first open: $(pgrep -f /Applications/AnySpace.app >/dev/null && echo yes || echo no)"
-          open "x-apple.systempreferences:com.apple.preference.security?Security" || true; sleep 10; screencapture -x "$SHOTS/m3-privacy-security.png"
+          nohup open "x-apple.systempreferences:com.apple.preference.security?Security" >/dev/null 2>&1 &
+          sleep 12; screencapture -x "$SHOTS/m3-privacy-security.png"
           killall "System Settings" 2>/dev/null || true; killall CoreServicesUIAgent 2>/dev/null || true
-          pkill -f /Applications/AnySpace.app || true
+          pkill -x open 2>/dev/null || true; pkill -f /Applications/AnySpace.app || true; sleep 2
           xattr -dr com.apple.quarantine /Applications/AnySpace.app
       - name: Permissions a person would give, then open AnySpace
         run: |
@@ -252,14 +260,15 @@ jobs:
           set +e
           note() { echo "::notice::$*"; echo "$*" >> "$NOTES"; }
           note "$ME: macOS $(sw_vers -productVersion) on $(uname -m)"
-          dmg="$RUNNER_TEMP/$DMG"; curl -sSfL -o "$dmg" "$SITE/$DMG"
-          note "$ME: downloaded $DMG, $(stat -f%z "$dmg") bytes, sha256 $(shasum -a 256 "$dmg" | cut -c1-16)"
+          dmg="$RUNNER_TEMP/$DMG"; curl -sSfL -o "$dmg" "https://github.com/$REPO/raw/e2e-files/$DMG"
+          note "$ME: downloaded the candidate $DMG, $(stat -f%z "$dmg") bytes, sha256 $(shasum -a 256 "$dmg" | cut -c1-16)"
           hdiutil attach "$dmg" > "$RUNNER_TEMP/attach.txt"; vol=$(grep -o '/Volumes/.*' "$RUNNER_TEMP/attach.txt" | head -1)
           open "$vol"; sleep 8; screencapture -x "$SHOTS/mi1-disk-image.png"
           ditto "$vol/AnySpace.app" /Applications/AnySpace.app; hdiutil detach "$vol" -quiet || true
           open /Applications/AnySpace.app; sleep 30; screencapture -x "$SHOTS/mi4-main.png"
           note "$ME: processes: $(pgrep -lf /Applications/AnySpace.app | sed 's#.*/MacOS/##' | tr '\n' ';')"
-          open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" || true; sleep 10; screencapture -x "$SHOTS/mi5-screen-recording.png"
+          nohup open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" >/dev/null 2>&1 &
+          sleep 10; screencapture -x "$SHOTS/mi5-screen-recording.png"
           killall "System Settings" 2>/dev/null || true
       - name: Remote sessions
         env: { CONNECT: "win", LIMIT: "2100" }

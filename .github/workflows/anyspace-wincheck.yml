@@ -1,8 +1,14 @@
-name: AnySpace Windows check
+name: AnySpace end-to-end check
 
-# Tries the published Windows installer on a real Windows machine: silent install, then
-# starting the installed app, and (separately) the double-click portable run. Results are
-# written as annotations.
+# Tries the installers exactly as staff get them (from https://nhgspace.com/download) on
+# Windows Server 2022 and 2025 and on Apple Silicon and Intel Macs, then opens real remote
+# sessions between those machines through AnySpace's own command line:
+#   win      (Windows 2022) installed through the install window; the computer controlled
+#   winctl   (Windows 2025) silent install; controls win and mac
+#   mac      (Apple Silicon) disk image, Gatekeeper's warning; controlled by winctl, controls win
+#   macintel (Intel Mac)     disk image; controls win
+# The jobs exchange the session details on branches e2e-<job> (the password encrypted to the
+# controller's own key) and push their screenshots and notes to e2e-shots-<job>.
 on:
   push:
     branches: [anyspace-wincheck]
@@ -11,128 +17,255 @@ on:
 permissions:
   contents: write
 
+env:
+  REPO: ${{ github.repository }}
+  RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+  SITE: https://nhgspace.com/download
+  GH_TOKEN: ${{ github.token }}
+
 jobs:
-  install:
+  win:
     runs-on: windows-2022
+    timeout-minutes: 55
+    env: { ME: win, PLATFORM: win }
     steps:
-      - name: Silent install and start
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github/e2e, sparse-checkout-cone-mode: false }
+      - name: Paths
+        shell: bash
+        run: |
+          t=$(cygpath -m "$RUNNER_TEMP"); mkdir -p "$t/shots"
+          echo "SHOTS=$t/shots" >> "$GITHUB_ENV"; echo "NOTES=$t/shots/notes.txt" >> "$GITHUB_ENV"
+      - name: Download and install through the install window
         shell: pwsh
         run: |
-          function Note($m) { Write-Host "::notice::$m" }
-          $exe = "$env:RUNNER_TEMP\AnySpace_V1.exe"
-          Invoke-WebRequest https://github.com/khemmarink-naraihospitality/AnySpace/releases/download/anyspace-test/rustdesk-1.5.3-x86_64.exe -OutFile $exe
-          Note "downloaded $((Get-Item $exe).Length) bytes, sha256 $((Get-FileHash $exe).Hash.ToLower().Substring(0,16))"
+          $ErrorActionPreference = 'Continue'
+          . .github/e2e/ui.ps1
+          function Note($m) { Write-Host "::notice::$m"; Add-Content $env:NOTES $m }
+          Note "win: $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version)"
+          $dl = "$env:RUNNER_TEMP\dl"; New-Item -ItemType Directory $dl -Force | Out-Null
+          $exe = "$dl\AnySpace-install.exe"
+          Invoke-WebRequest "$env:SITE/AnySpace-install.exe" -OutFile $exe -UseBasicParsing
+          Note "win: downloaded AnySpace-install.exe, $((Get-Item $exe).Length) bytes, sha256 $((Get-FileHash $exe).Hash.ToLower().Substring(0,16))"
+          # The mark a browser puts on a download, so Windows treats it as one.
+          Set-Content -Path $exe -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`nReferrerUrl=https://nhgspace.com/download`r`nHostUrl=https://nhgspace.com/download/AnySpace-install.exe"
+          $before = @(TopWindows)
+          Start-Process explorer.exe -ArgumentList "`"$exe`""
+          $t = Get-Date; $win = $null; $warned = $false
+          while (((Get-Date) - $t).TotalSeconds -lt 120) {
+            Start-Sleep 3
+            $win = FindWindow 'AnySpace - Install'
+            if ($win) { break }
+            $new = @(TopWindows | Where-Object { $before -notcontains $_ })
+            if ($new.Count -and -not $warned) {
+              $warned = $true; Start-Sleep 2; Shot "$env:SHOTS\w1-warning.png"
+              Note "win: new windows before the installer: $($new -join ' | ')"
+              foreach ($n in 'More info', 'Run anyway', 'Run') { if (PressNamed $n) { Note "win: pressed $n"; Start-Sleep 3 } }
+            }
+          }
+          if (-not $win) { Shot "$env:SHOTS\w2-no-install-window.png"; Note "win: the install window did not appear"; exit 1 }
+          Start-Sleep 4; Shot "$env:SHOTS\w2-install-window.png"
+          Note "win: install window at $($win.Current.BoundingRectangle); SmartScreen or warning shown: $warned"
+          $p = PressFilledButton $win
+          Note "win: pressed the filled button at $($p -join ',')"
+          Start-Sleep 5; Shot "$env:SHOTS\w3-after-press.png"
           $t = Get-Date
-          Start-Process -FilePath $exe -ArgumentList '--silent-install'
+          while ((Get-Service AnySpace -ErrorAction SilentlyContinue).Status -ne 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 180) { Start-Sleep 3 }
+          Start-Sleep 25; Shot "$env:SHOTS\w4-main.png"
           $dir = "$env:ProgramFiles\AnySpace"
-          while (-not (Test-Path "$dir\AnySpace.exe") -and ((Get-Date) - $t).TotalSeconds -lt 180) { Start-Sleep 3 }
-          Start-Sleep 20
-          Note "installed exe: $(Test-Path "$dir\AnySpace.exe") after $([int]((Get-Date) - $t).TotalSeconds)s; files: $((Get-ChildItem $dir -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ', ')"
-          $svc = Get-Service | Where-Object { $_.Name -like '*AnySpace*' -or $_.DisplayName -like '*AnySpace*' }
-          Note "services: $(($svc | ForEach-Object { "$($_.Name)=$($_.Status)" }) -join ', ')"
-          if (Test-Path "$dir\AnySpace.exe") { Start-Process "$dir\AnySpace.exe"; Start-Sleep 25 }
-          $p = Get-Process | Where-Object { $_.Path -like "$dir\*" -or $_.ProcessName -like '*AnySpace*' }
-          Note "processes: $(($p | ForEach-Object { "$($_.ProcessName)#$($_.Id) [$($_.MainWindowTitle)]" }) -join ', ')"
-          $err = Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$t; Id=1000,1001,1026} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'AnySpace|rustdesk' }
-          Note "crash events: $(if ($err) { ($err | Select-Object -First 3 | ForEach-Object { $_.Message -replace '\s+', ' ' }) -join ' || ' } else { 'none' })"
-          $logs = Get-ChildItem "$env:APPDATA\AnySpace\log","C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\AnySpace\log" -Recurse -File -ErrorAction SilentlyContinue
-          Note "log errors: $((($logs | ForEach-Object { Select-String -Path $_.FullName -Pattern 'ERROR' | Select-Object -First 2 | ForEach-Object { $_.Line -replace '\s+', ' ' } }) | Select-Object -First 4) -join ' || ')"
+          Note "win: after Install: service $((Get-Service AnySpace -ErrorAction SilentlyContinue).Status), AnySpace.exe $(Test-Path "$dir\AnySpace.exe"), desktop icon $((Test-Path "$env:PUBLIC\Desktop\AnySpace.lnk") -or (Test-Path "$env:USERPROFILE\Desktop\AnySpace.lnk")), start menu $(Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\AnySpace")"
+          Note "win: windows now: $((TopWindows) -join ' | ')"
           $d = Get-MpThreatDetection -ErrorAction SilentlyContinue
-          Note "defender detections: $(if ($d) { ($d | ForEach-Object { "$($_.ThreatID): $($_.Resources -join ';')" }) -join ' | ' } else { 'none' })"
-
-  portable:
-    runs-on: windows-2022
-    steps:
-      - name: Double-click run
+          Note "win: Defender detections: $(if ($d) { ($d | ForEach-Object { $_.ThreatID }) -join ',' } else { 'none' })"
+      - name: Set a password and read the ID
         shell: pwsh
         run: |
-          function Note($m) { Write-Host "::notice::$m" }
-          $exe = "$env:RUNNER_TEMP\AnySpace_V1.exe"
-          Invoke-WebRequest https://github.com/khemmarink-naraihospitality/AnySpace/releases/download/anyspace-test/rustdesk-1.5.3-x86_64.exe -OutFile $exe
-          $t = Get-Date
-          Start-Process -FilePath $exe
-          Start-Sleep 45
-          $p = Get-Process | Where-Object { $_.ProcessName -match 'rustdesk|AnySpace' }
-          Note "processes: $(($p | ForEach-Object { "$($_.ProcessName)#$($_.Id) [$($_.MainWindowTitle)] $($_.Path)" }) -join ', ')"
-          Note "extracted: $((Get-ChildItem "$env:LOCALAPPDATA\rustdesk" -ErrorAction SilentlyContinue | Measure-Object).Count) items in LOCALAPPDATA\rustdesk"
-          $err = Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$t; Id=1000,1001,1026} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'AnySpace|rustdesk' }
-          Note "crash events: $(if ($err) { ($err | Select-Object -First 3 | ForEach-Object { $_.Message -replace '\s+', ' ' }) -join ' || ' } else { 'none' })"
-          $d = Get-MpThreatDetection -ErrorAction SilentlyContinue
-          Note "defender detections: $(if ($d) { ($d | ForEach-Object { "$($_.ThreatID): $($_.Resources -join ';')" }) -join ' | ' } else { 'none' })"
-
-  reinstall-ui:
-    # Installs once, then opens the install window again (the file name ends in install.exe)
-    # to see the "already installed" banner and the Stop Service button, presses that button
-    # through UI Automation, and pushes screenshots to the branch anyspace-shots.
-    runs-on: windows-2022
-    steps:
-      - name: Install, reopen the install window, press Stop Service
-        shell: pwsh
-        run: |
-          function Note($m) { Write-Host "::notice::$m" }
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-          Add-Type @"
-          using System; using System.Runtime.InteropServices;
-          public static class M { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-            [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);
-            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }
-          "@
-          [M]::SetProcessDPIAware() | Out-Null
-          $shots = "$env:RUNNER_TEMP\shots"; New-Item -ItemType Directory $shots | Out-Null
-          function Shot($name) {
-            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-            $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save("$shots\$name.png"); $g.Dispose(); $bmp.Dispose()
+          $ErrorActionPreference = 'Continue'
+          function Note($m) { Write-Host "::notice::$m"; Add-Content $env:NOTES $m }
+          $app = "$env:ProgramFiles\AnySpace\AnySpace.exe"
+          $pw = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(7)).ToLower()
+          Write-Host "::add-mask::$pw"
+          $o = "$env:RUNNER_TEMP\o.txt"
+          function Cli($a) {
+            Remove-Item $o -ErrorAction SilentlyContinue
+            $p = Start-Process $app -ArgumentList $a -RedirectStandardOutput $o -NoNewWindow -PassThru
+            if (-not $p.WaitForExit(30000)) { $p.Kill(); return 'no answer in 30 s' }
+            "$(Get-Content $o -Raw -ErrorAction SilentlyContinue)".Trim()
           }
-          function Svc { (Get-Service AnySpace -ErrorAction SilentlyContinue).Status }
-          $exe = "$env:RUNNER_TEMP\AnySpace_V1.exe"
-          Invoke-WebRequest https://github.com/khemmarink-naraihospitality/AnySpace/releases/download/anyspace-test/rustdesk-1.5.3-x86_64.exe -OutFile $exe
-          Note "sha256 $((Get-FileHash $exe).Hash.ToLower().Substring(0,16))"
-          Start-Process -FilePath $exe -ArgumentList '--silent-install'
-          $t = Get-Date
-          while ((Svc) -ne 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 180) { Start-Sleep 3 }
-          Start-Sleep 15
-          Note "after first install: service $(Svc)"
-          Get-Process | Where-Object { $_.ProcessName -like '*AnySpace*' } | Where-Object { $_.SessionId -ne 0 } | Stop-Process -Force -ErrorAction SilentlyContinue
-          $inst = "$env:RUNNER_TEMP\AnySpace-install.exe"; Copy-Item $exe $inst
-          Start-Process -FilePath $inst
-          Start-Sleep 30
-          Shot "1-reopened"
-          # Flutter's buttons are not visible to UI Automation, so click by position inside
-          # the window "AnySpace - Install" (offsets read off a screenshot of this window).
-          $root = [System.Windows.Automation.AutomationElement]::RootElement
-          $wc = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'AnySpace - Install')
-          $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $wc)
-          function ClickAt($dx, $dy) {
-            $r = $win.Current.BoundingRectangle
-            [M]::SetCursorPos([int]($r.X + $dx), [int]($r.Y + $dy)); Start-Sleep -Milliseconds 400
-            [M]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 80; [M]::mouse_event(4, 0, 0, 0, 0)
-          }
-          if (-not $win) { Note "install window not found"; exit 0 }
-          Note "install window at $($win.Current.BoundingRectangle); service $(Svc)"
-          ClickAt 402 514
-          $t = Get-Date
-          while ((Svc) -eq 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 40) { Start-Sleep 2 }
-          Start-Sleep 4
-          Note "after Stop Service: service $(Svc) after $([int]((Get-Date) - $t).TotalSeconds)s"
-          Shot "2-after-stop"
-          ClickAt 517 514
-          Start-Sleep 6; Shot "3-install-pressed"
-          $t = Get-Date
-          while ((Svc) -ne 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 150) { Start-Sleep 3 }
-          Start-Sleep 10
-          Note "after Install over it: service $(Svc), exe $(Test-Path "$env:ProgramFiles\AnySpace\AnySpace.exe")"
-          Shot "4-after-install"
-          $d = Get-MpThreatDetection -ErrorAction SilentlyContinue
-          Note "defender detections: $(if ($d) { 'some' } else { 'none' })"
-      - name: Push screenshots to anyspace-shots
+          Note "win: setting the password: $(Cli @('--password', $pw))"
+          $id = Cli @('--get-id')
+          Note "win: ID has $($id.Length) characters"
+          Set-Content "$env:RUNNER_TEMP\pw.txt" $pw -NoNewline; Set-Content "$env:RUNNER_TEMP\id.txt" $id -NoNewline
+      - name: Remote sessions
+        shell: bash
+        env: { SERVE: "mac macintel winctl", LIMIT: "2100" }
+        run: .github/e2e/session.sh
+      - name: What the computer logged
         if: always()
         shell: pwsh
         run: |
-          cd "$env:RUNNER_TEMP\shots"
-          git init -q; git checkout -q -b anyspace-shots
-          git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
-          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "screenshots $env:GITHUB_RUN_ID"
-          git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" anyspace-shots
+          $ErrorActionPreference = 'Continue'
+          function Note($m) { Write-Host "::notice::$m"; Add-Content $env:NOTES $m }
+          $logs = Get-ChildItem 'C:\Windows\ServiceProfiles', 'C:\Windows\System32\config\systemprofile\AppData', $env:APPDATA -Recurse -File -Filter *.log -ErrorAction SilentlyContinue | Where-Object FullName -match 'AnySpace'
+          Note "win: $(@($logs).Count) AnySpace log files"
+          $hits = $logs | Select-String -Pattern 'Connection opened|authoriz|logon|Login|new connection' | Select-Object -First 12
+          foreach ($h in $hits) { $l = ($h.Line -replace '\d+\.\d+\.\d+\.\d+', 'x.x.x.x' -replace '\s+', ' '); Note "win log: $($l.Substring(0, [Math]::Min(220, $l.Length)))" }
+      - name: Push screenshots and notes
+        if: always()
+        shell: bash
+        run: |
+          . .github/e2e/sync.sh
+          publish "e2e-shots-$ME" "$SHOTS"
+
+  winctl:
+    runs-on: windows-2025
+    timeout-minutes: 55
+    env: { ME: winctl, PLATFORM: win }
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github/e2e, sparse-checkout-cone-mode: false }
+      - name: Paths
+        shell: bash
+        run: |
+          t=$(cygpath -m "$RUNNER_TEMP"); mkdir -p "$t/shots"
+          echo "SHOTS=$t/shots" >> "$GITHUB_ENV"; echo "NOTES=$t/shots/notes.txt" >> "$GITHUB_ENV"
+      - name: Download and install silently
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          . .github/e2e/ui.ps1
+          function Note($m) { Write-Host "::notice::$m"; Add-Content $env:NOTES $m }
+          Note "winctl: $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version)"
+          $exe = "$env:RUNNER_TEMP\AnySpace-install.exe"
+          Invoke-WebRequest "$env:SITE/AnySpace-install.exe" -OutFile $exe -UseBasicParsing
+          Note "winctl: downloaded, sha256 $((Get-FileHash $exe).Hash.ToLower().Substring(0,16))"
+          Start-Process $exe -ArgumentList '--silent-install'
+          $t = Get-Date
+          while ((Get-Service AnySpace -ErrorAction SilentlyContinue).Status -ne 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 180) { Start-Sleep 3 }
+          Start-Sleep 15
+          if (-not (Get-Process AnySpace -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0)) { Start-Process "$env:ProgramFiles\AnySpace\AnySpace.exe" }
+          Start-Sleep 20; Shot "$env:SHOTS\wc-main.png"
+          Note "winctl: service $((Get-Service AnySpace -ErrorAction SilentlyContinue).Status) after $([int]((Get-Date) - $t).TotalSeconds)s; windows: $((TopWindows) -join ' | ')"
+      - name: Remote sessions
+        shell: bash
+        env: { CONNECT: "win mac", LIMIT: "2100" }
+        run: .github/e2e/session.sh
+      - name: Push screenshots and notes
+        if: always()
+        shell: bash
+        run: |
+          . .github/e2e/sync.sh
+          publish "e2e-shots-$ME" "$SHOTS"
+
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 55
+    env: { ME: mac, PLATFORM: mac, DMG: AnySpace_V1_Mac_AppleSilicon.dmg }
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github/e2e, sparse-checkout-cone-mode: false }
+      - name: Paths
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          echo "SHOTS=$RUNNER_TEMP/shots" >> "$GITHUB_ENV"; echo "NOTES=$RUNNER_TEMP/shots/notes.txt" >> "$GITHUB_ENV"
+      - name: Download, open the disk image, copy to Applications
+        run: |
+          set +e
+          note() { echo "::notice::$*"; echo "$*" >> "$NOTES"; }
+          note "$ME: macOS $(sw_vers -productVersion) on $(uname -m)"
+          dmg="$RUNNER_TEMP/$DMG"; curl -sSfL -o "$dmg" "$SITE/$DMG"
+          note "$ME: downloaded $DMG, $(stat -f%z "$dmg") bytes, sha256 $(shasum -a 256 "$dmg" | cut -c1-16)"
+          hdiutil attach "$dmg" > "$RUNNER_TEMP/attach.txt"; vol=$(grep -o '/Volumes/.*' "$RUNNER_TEMP/attach.txt" | head -1)
+          open "$vol"; sleep 8; screencapture -x "$SHOTS/m1-disk-image.png"
+          ditto "$vol/AnySpace.app" /Applications/AnySpace.app
+          hdiutil detach "$vol" -quiet || true
+          note "$ME: volume was $vol; app copied: $(test -d /Applications/AnySpace.app && echo yes || echo no)"
+      - name: What Gatekeeper shows for a downloaded copy
+        run: |
+          set +e
+          note() { echo "::notice::$*"; echo "$*" >> "$NOTES"; }
+          note "$ME: Gatekeeper before: $(spctl --status 2>&1)"
+          sudo spctl --global-enable 2>/dev/null || sudo spctl --master-enable 2>/dev/null || true
+          note "$ME: Gatekeeper now: $(spctl --status 2>&1)"
+          xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;" /Applications/AnySpace.app
+          note "$ME: assessment: $(spctl -a -vv /Applications/AnySpace.app 2>&1 | tr '\n' ' ')"
+          open /Applications/AnySpace.app || true; sleep 10; screencapture -x "$SHOTS/m2-not-opened.png"
+          note "$ME: running after the first open: $(pgrep -f /Applications/AnySpace.app >/dev/null && echo yes || echo no)"
+          open "x-apple.systempreferences:com.apple.preference.security?Security" || true; sleep 10; screencapture -x "$SHOTS/m3-privacy-security.png"
+          killall "System Settings" 2>/dev/null || true; killall CoreServicesUIAgent 2>/dev/null || true
+          pkill -f /Applications/AnySpace.app || true
+          xattr -dr com.apple.quarantine /Applications/AnySpace.app
+      - name: Permissions a person would give, then open AnySpace
+        run: |
+          set +e
+          note() { echo "::notice::$*"; echo "$*" >> "$NOTES"; }
+          note "$ME: system TCC: $(sudo python3 .github/e2e/tcc.py '/Library/Application Support/com.apple.TCC/TCC.db' 2>&1 | tail -1)"
+          note "$ME: user TCC: $(python3 .github/e2e/tcc.py "$HOME/Library/Application Support/com.apple.TCC/TCC.db" 2>&1 | tail -1)"
+          open /Applications/AnySpace.app; sleep 30; screencapture -x "$SHOTS/m4-main.png"
+          note "$ME: processes: $(pgrep -lf /Applications/AnySpace.app | sed 's#.*/MacOS/##' | tr '\n' ';')"
+      - name: Set a password and read the ID
+        run: |
+          set +e
+          note() { echo "::notice::$*"; echo "$*" >> "$NOTES"; }
+          APP=/Applications/AnySpace.app/Contents/MacOS/AnySpace
+          id=$(perl -e 'alarm 20; exec @ARGV' "$APP" --get-id 2>/dev/null | tr -d '\r' | tail -1)
+          [ -n "$id" ] || id=$(python3 .github/e2e/ipc.py id 2>/dev/null)
+          pw=$(openssl rand -hex 7); echo "::add-mask::$pw"
+          out=$(sudo perl -e 'alarm 20; exec @ARGV' "$APP" --password "$pw" 2>&1 | tail -1)
+          note "$ME: setting the password: $out"
+          if [ "$out" != "Done!" ]; then
+            pw=$(python3 .github/e2e/ipc.py temporary-password 2>/dev/null); [ -n "$pw" ] && echo "::add-mask::$pw"
+            note "$ME: using the one-time password instead (${#pw} characters)"
+          fi
+          note "$ME: ID has ${#id} characters"
+          printf %s "$id" > "$RUNNER_TEMP/id.txt"; printf %s "$pw" > "$RUNNER_TEMP/pw.txt"
+      - name: Remote sessions
+        env: { SERVE: "winctl", CONNECT: "win", LIMIT: "2100" }
+        run: .github/e2e/session.sh
+      - name: What the Mac logged
+        if: always()
+        run: |
+          set +e
+          note() { echo "::notice::$*"; echo "$*" >> "$NOTES"; }
+          f=$(find "$HOME/Library/Logs" -path '*AnySpace*' -name '*.log' 2>/dev/null)
+          note "$ME: $(echo "$f" | grep -c .) AnySpace log files"
+          echo "$f" | tr '\n' '\0' | xargs -0 grep -hiE 'Connection opened|authoriz|logon|Login|new connection|permission|ScreenCapture' 2>/dev/null | head -14 | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/x.x.x.x/g' | cut -c1-220 | while read -r l; do note "$ME log: $l"; done
+      - name: Push screenshots and notes
+        if: always()
+        run: |
+          . .github/e2e/sync.sh
+          publish "e2e-shots-$ME" "$SHOTS"
+
+  macintel:
+    runs-on: macos-15-intel
+    timeout-minutes: 55
+    env: { ME: macintel, PLATFORM: mac, DMG: AnySpace_V1_Mac_Intel.dmg }
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github/e2e, sparse-checkout-cone-mode: false }
+      - name: Paths
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          echo "SHOTS=$RUNNER_TEMP/shots" >> "$GITHUB_ENV"; echo "NOTES=$RUNNER_TEMP/shots/notes.txt" >> "$GITHUB_ENV"
+      - name: Download, open the disk image, copy to Applications, open AnySpace
+        run: |
+          set +e
+          note() { echo "::notice::$*"; echo "$*" >> "$NOTES"; }
+          note "$ME: macOS $(sw_vers -productVersion) on $(uname -m)"
+          dmg="$RUNNER_TEMP/$DMG"; curl -sSfL -o "$dmg" "$SITE/$DMG"
+          note "$ME: downloaded $DMG, $(stat -f%z "$dmg") bytes, sha256 $(shasum -a 256 "$dmg" | cut -c1-16)"
+          hdiutil attach "$dmg" > "$RUNNER_TEMP/attach.txt"; vol=$(grep -o '/Volumes/.*' "$RUNNER_TEMP/attach.txt" | head -1)
+          open "$vol"; sleep 8; screencapture -x "$SHOTS/mi1-disk-image.png"
+          ditto "$vol/AnySpace.app" /Applications/AnySpace.app; hdiutil detach "$vol" -quiet || true
+          open /Applications/AnySpace.app; sleep 30; screencapture -x "$SHOTS/mi4-main.png"
+          note "$ME: processes: $(pgrep -lf /Applications/AnySpace.app | sed 's#.*/MacOS/##' | tr '\n' ';')"
+          open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" || true; sleep 10; screencapture -x "$SHOTS/mi5-screen-recording.png"
+          killall "System Settings" 2>/dev/null || true
+      - name: Remote sessions
+        env: { CONNECT: "win", LIMIT: "2100" }
+        run: .github/e2e/session.sh
+      - name: Push screenshots and notes
+        if: always()
+        run: |
+          . .github/e2e/sync.sh
+          publish "e2e-shots-$ME" "$SHOTS"

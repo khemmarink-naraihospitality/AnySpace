@@ -1,0 +1,9 @@
+macintel: macOS 15.7.9 on x86_64
+macintel: downloaded the candidate AnySpace_V1_Mac_Intel.dmg, 38230824 bytes, sha256 95e6d2767d47f3b3
+macintel: processes: AnySpace;
+macintel: AnySpace window: 560 242 800 600
+macintel: card 1 (kTCCServiceScreenCapture) Configure: not found ; clicked at the card
+macintel: card 2 (kTCCServiceAccessibility) Configure: not found ; clicked at the card
+macintel: card 3 (kTCCServiceListenEvent) Configure: not found ; clicked at the card
+macintel: the service card's Install: not found 
+macintel: connecting to win (ID of 0 characters)

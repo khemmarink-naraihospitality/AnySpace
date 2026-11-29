@@ -100,37 +100,31 @@ jobs:
           Start-Process -FilePath $inst
           Start-Sleep 30
           Shot "1-reopened"
+          # Flutter's buttons are not visible to UI Automation, so click by position inside
+          # the window "AnySpace - Install" (offsets read off a screenshot of this window).
           $root = [System.Windows.Automation.AutomationElement]::RootElement
-          $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop Service')
-          $btn = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-          if ($btn) {
-            $r = $btn.Current.BoundingRectangle
-            Note "Stop Service button found at $r, enabled=$($btn.Current.IsEnabled)"
-            [M]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 300
-            [M]::mouse_event(2, 0, 0, 0, 0); [M]::mouse_event(4, 0, 0, 0, 0)
-            $t = Get-Date
-            while ((Svc) -eq 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 40) { Start-Sleep 2 }
-            Start-Sleep 3
-            Note "after Stop Service: service $(Svc) after $([int]((Get-Date) - $t).TotalSeconds)s"
-            Shot "2-after-stop"
-          } else {
-            Note "Stop Service button not found through UI Automation; service $(Svc)"
-            $names = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -First 60
-            Note "names: $($names -join ' | ')"
+          $wc = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'AnySpace - Install')
+          $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $wc)
+          function ClickAt($dx, $dy) {
+            $r = $win.Current.BoundingRectangle
+            [M]::SetCursorPos([int]($r.X + $dx), [int]($r.Y + $dy)); Start-Sleep -Milliseconds 400
+            [M]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 80; [M]::mouse_event(4, 0, 0, 0, 0)
           }
-          $installCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Install')
-          $ib = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $installCond)
-          if ($ib) {
-            $r = $ib.Current.BoundingRectangle
-            [M]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 300
-            [M]::mouse_event(2, 0, 0, 0, 0); [M]::mouse_event(4, 0, 0, 0, 0)
-            Start-Sleep 5; Shot "3-install-pressed"
-            $t = Get-Date
-            while ((Svc) -ne 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 120) { Start-Sleep 3 }
-            Start-Sleep 10
-            Note "after Install over it: service $(Svc), exe $(Test-Path "$env:ProgramFiles\AnySpace\AnySpace.exe")"
-            Shot "4-after-install"
-          } else { Note "Install button not found" }
+          if (-not $win) { Note "install window not found"; exit 0 }
+          Note "install window at $($win.Current.BoundingRectangle); service $(Svc)"
+          ClickAt 402 514
+          $t = Get-Date
+          while ((Svc) -eq 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 40) { Start-Sleep 2 }
+          Start-Sleep 4
+          Note "after Stop Service: service $(Svc) after $([int]((Get-Date) - $t).TotalSeconds)s"
+          Shot "2-after-stop"
+          ClickAt 517 514
+          Start-Sleep 6; Shot "3-install-pressed"
+          $t = Get-Date
+          while ((Svc) -ne 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 150) { Start-Sleep 3 }
+          Start-Sleep 10
+          Note "after Install over it: service $(Svc), exe $(Test-Path "$env:ProgramFiles\AnySpace\AnySpace.exe")"
+          Shot "4-after-install"
           $d = Get-MpThreatDetection -ErrorAction SilentlyContinue
           Note "defender detections: $(if ($d) { 'some' } else { 'none' })"
       - name: Push screenshots to anyspace-shots

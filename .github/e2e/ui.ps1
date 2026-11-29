@@ -26,10 +26,24 @@ public static class Native {
       }
     }
     if (best < minRun) return null;
-    int px = bs + 3, top = by, bottom = by;
-    while (top > y0 && Dark(b.GetPixel(px, top - 1))) top--;
-    while (bottom < y1 - 1 && Dark(b.GetPixel(px, bottom + 1))) bottom++;
-    return new int[] { bs + best / 2, (top + bottom) / 2, best, bottom - top + 1 };
+    // A button is a block, not a line: walk the rows again and take the longest run that is
+    // at least 20 pixels tall (a dark border or a dialog's edge is one pixel).
+    int[] found = null;
+    for (int y = y0; y < y1; y++) {
+      int run = 0, start = 0;
+      for (int x = x0; x <= x1; x++) {
+        bool d = x < x1 && Dark(b.GetPixel(x, y));
+        if (d) { if (run == 0) start = x; run++; continue; }
+        if (run >= minRun && (found == null || run > found[2])) {
+          int px = start + 3, top = y, bottom = y;
+          while (top > y0 && Dark(b.GetPixel(px, top - 1))) top--;
+          while (bottom < y1 - 1 && Dark(b.GetPixel(px, bottom + 1))) bottom++;
+          if (bottom - top + 1 >= 20) found = new int[] { start + run / 2, (top + bottom) / 2, run, bottom - top + 1 };
+        }
+        run = 0;
+      }
+    }
+    return found;
   }
 }}
 '@
@@ -71,4 +85,20 @@ function PressFilledButton($win) {
   $bmp.Dispose()
   if ($p) { ClickAt $p[0] $p[1] }
   $p
+}
+# Close the runner's own pop-ups (e.g. "System Properties" about the paging file), which sit on
+# top of everything and take the clicks meant for AnySpace. Returns the names closed.
+function CloseRunnerPopups {
+  $closed = @()
+  foreach ($n in @('System Properties')) {
+    $w = FindWindow $n
+    if (-not $w) { continue }
+    $c = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'OK')
+    $ok = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $c)
+    if ($ok) { try { $ok.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch {} }
+    else { try { $w.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close() } catch {} }
+    $closed += $n
+  }
+  Start-Sleep 1
+  $closed
 }

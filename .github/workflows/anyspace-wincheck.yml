@@ -6,7 +6,8 @@ name: AnySpace end-to-end check
 #   win      (Windows 2022) installed through the install window; the computer controlled
 #   winctl   (Windows 2025) silent install; controls win and mac
 #   mac      (Apple Silicon) disk image, Gatekeeper's warning; controlled by winctl, controls win
-#   macintel (Intel Mac)     disk image; controls win
+#   macintel (Intel Mac)     disk image, the permission cards one by one; controls win
+#   browsers (Windows 2022) what Edge and Chrome show for the download, and the UAC prompt
 # The jobs exchange the session details on branches e2e-<job> (the password encrypted to the
 # controller's own key) and push their screenshots and notes to e2e-shots-<job>.
 on:
@@ -49,6 +50,9 @@ jobs:
           Note "win: downloaded AnySpace-install.exe, $((Get-Item $exe).Length) bytes, sha256 $((Get-FileHash $exe).Hash.ToLower().Substring(0,16))"
           # The mark a browser puts on a download, so Windows treats it as one.
           Set-Content -Path $exe -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`nReferrerUrl=https://nhgspace.com/download`r`nHostUrl=https://nhgspace.com/download/AnySpace-install.exe"
+          $uac = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction SilentlyContinue
+          Note "win: UAC EnableLUA $($uac.EnableLUA), ConsentPromptBehaviorAdmin $($uac.ConsentPromptBehaviorAdmin), PromptOnSecureDesktop $($uac.PromptOnSecureDesktop)"
+          Note "win: runner pop-ups closed: $((CloseRunnerPopups) -join ', ')"
           (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
           Start-Process explorer.exe -ArgumentList "`"$exe`""
           $t = Get-Date; $win = $null; $warned = $false
@@ -69,14 +73,21 @@ jobs:
             }
           }
           if (-not $win) { Shot "$env:SHOTS\w2-no-install-window.png"; Note "win: the install window did not appear"; exit 1 }
-          Start-Sleep 4; Shot "$env:SHOTS\w2-install-window.png"
+          Start-Sleep 4; CloseRunnerPopups | Out-Null; Start-Sleep 1; Shot "$env:SHOTS\w2-install-window.png"
           Note "win: install window at $($win.Current.BoundingRectangle); SmartScreen or warning shown: $warned"
           $p = PressFilledButton $win
           Note "win: pressed the filled button at $($p -join ',')"
-          Start-Sleep 5; Shot "$env:SHOTS\w3-after-press.png"
+          Start-Sleep 3; Shot "$env:SHOTS\w3-after-press.png"
           $t = Get-Date
-          while ((Get-Service AnySpace -ErrorAction SilentlyContinue).Status -ne 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 180) { Start-Sleep 3 }
-          Start-Sleep 25; Shot "$env:SHOTS\w4-main.png"
+          while ((Get-Service AnySpace -ErrorAction SilentlyContinue).Status -ne 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 180) {
+            Start-Sleep 3
+            # Pressed too early, or something covered the button: try once more while the window is still there.
+            if (((Get-Date) - $t).TotalSeconds -gt 40 -and (FindWindow 'AnySpace - Install') -and -not $again) {
+              $again = $true; CloseRunnerPopups | Out-Null; $p2 = PressFilledButton (FindWindow 'AnySpace - Install'); Note "win: pressed again at $($p2 -join ',')"
+            }
+          }
+          Note "win: service Running after $([int]((Get-Date) - $t).TotalSeconds)s"
+          Start-Sleep 25; CloseRunnerPopups | Out-Null; Shot "$env:SHOTS\w4-main.png"
           $dir = "$env:ProgramFiles\AnySpace"
           Note "win: after Install: service $((Get-Service AnySpace -ErrorAction SilentlyContinue).Status), AnySpace.exe $(Test-Path "$dir\AnySpace.exe"), desktop icon $((Test-Path "$env:PUBLIC\Desktop\AnySpace.lnk") -or (Test-Path "$env:USERPROFILE\Desktop\AnySpace.lnk")), start menu $(Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\AnySpace")"
           Note "win: windows now: $((TopWindows) -join ' | ')"
@@ -148,6 +159,7 @@ jobs:
           $t = Get-Date
           while ((Get-Service AnySpace -ErrorAction SilentlyContinue).Status -ne 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 180) { Start-Sleep 3 }
           Start-Sleep 15
+          CloseRunnerPopups | Out-Null
           (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
           if (-not (Get-Process AnySpace -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0)) { Start-Process "$env:ProgramFiles\AnySpace\AnySpace.exe" }
           Start-Sleep 20; Shot "$env:SHOTS\wc-main.png"
@@ -184,25 +196,8 @@ jobs:
           hdiutil attach "$dmg" > "$RUNNER_TEMP/attach.txt"; vol=$(grep -o '/Volumes/.*' "$RUNNER_TEMP/attach.txt" | head -1)
           open "$vol"; sleep 8; screencapture -x "$SHOTS/m1-disk-image.png"
           ditto "$vol/AnySpace.app" /Applications/AnySpace.app
-          hdiutil detach "$vol" -quiet || true
+          osascript -e 'tell application "Finder" to close every window' 2>/dev/null; hdiutil detach "$vol" -quiet || true
           note "$ME: volume was $vol; app copied: $(test -d /Applications/AnySpace.app && echo yes || echo no)"
-      - name: What Gatekeeper shows for a downloaded copy
-        run: |
-          set +e
-          note() { echo "::notice::$*"; echo "$*" >> "$NOTES"; }
-          note "$ME: Gatekeeper before: $(spctl --status 2>&1)"
-          sudo spctl --global-enable 2>/dev/null || sudo spctl --master-enable 2>/dev/null || true
-          note "$ME: Gatekeeper now: $(spctl --status 2>&1)"
-          xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;" /Applications/AnySpace.app
-          note "$ME: assessment: $(spctl -a -vv /Applications/AnySpace.app 2>&1 | tr '\n' ' ')"
-          nohup open /Applications/AnySpace.app >/dev/null 2>&1 &
-          sleep 12; screencapture -x "$SHOTS/m2-not-opened.png"
-          note "$ME: running after the first open: $(pgrep -f /Applications/AnySpace.app >/dev/null && echo yes || echo no)"
-          nohup open "x-apple.systempreferences:com.apple.preference.security?Security" >/dev/null 2>&1 &
-          sleep 12; screencapture -x "$SHOTS/m3-privacy-security.png"
-          killall "System Settings" 2>/dev/null || true; killall CoreServicesUIAgent 2>/dev/null || true
-          pkill -x open 2>/dev/null || true; pkill -f /Applications/AnySpace.app || true; sleep 2
-          xattr -dr com.apple.quarantine /Applications/AnySpace.app
       - name: Permissions a person would give, then open AnySpace
         run: |
           set +e
@@ -216,12 +211,12 @@ jobs:
           set +e
           note() { echo "::notice::$*"; echo "$*" >> "$NOTES"; }
           APP=/Applications/AnySpace.app/Contents/MacOS/AnySpace
-          id=$(perl -e 'alarm 20; exec @ARGV' "$APP" --get-id 2>/dev/null | tr -d '\r' | tail -1)
-          [ -n "$id" ] || id=$(python3 .github/e2e/ipc.py id 2>/dev/null)
+          id=$(python3 .github/e2e/ipc.py id 2>/dev/null)
+          [ -n "$id" ] || id=$(perl -e 'alarm 20; exec @ARGV' "$APP" --get-id 2>/dev/null | tr -d '\r' | tail -1)
           pw=$(openssl rand -hex 7); echo "::add-mask::$pw"
-          out=$(sudo perl -e 'alarm 20; exec @ARGV' "$APP" --password "$pw" 2>&1 | tail -1)
-          note "$ME: setting the password: $out"
-          if [ "$out" != "Done!" ]; then
+          ack=$(python3 .github/e2e/ipc.py permanent-password "$pw" 2>&1 | tail -1)
+          note "$ME: setting the password over IPC: $ack"
+          if [ "$ack" != "Y" ]; then
             pw=$(python3 .github/e2e/ipc.py temporary-password 2>/dev/null); [ -n "$pw" ] && echo "::add-mask::$pw"
             note "$ME: using the one-time password instead (${#pw} characters)"
           fi
@@ -238,6 +233,27 @@ jobs:
           f=$(find "$HOME/Library/Logs" -path '*AnySpace*' -name '*.log' 2>/dev/null)
           note "$ME: $(echo "$f" | grep -c .) AnySpace log files"
           echo "$f" | tr '\n' '\0' | xargs -0 grep -hiE 'Connection opened|authoriz|logon|Login|new connection|permission|ScreenCapture' 2>/dev/null | head -14 | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/x.x.x.x/g' | cut -c1-220 | while read -r l; do note "$ME log: $l"; done
+      - name: What Gatekeeper shows for a downloaded copy (last, it blocks the app)
+        if: always()
+        run: |
+          set +e
+          note() { echo "::notice::$*"; echo "$*" >> "$NOTES"; }
+          . .github/e2e/macui.sh
+          pkill -f /Applications/AnySpace.app; sleep 3
+          note "$ME: Gatekeeper: $(spctl --status 2>&1)"
+          xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;" /Applications/AnySpace.app
+          note "$ME: assessment: $(spctl -a -vv /Applications/AnySpace.app 2>&1 | tr '\n' ' ')"
+          nohup open /Applications/AnySpace.app >/dev/null 2>&1 &
+          sleep 12; screencapture -x "$SHOTS/g1-not-opened.png"
+          note "$ME: Done: $(press CoreServicesUIAgent Done)"
+          sleep 4; pgrep -x CoreServicesUIAgent >/dev/null && killall CoreServicesUIAgent
+          nohup open "x-apple.systempreferences:com.apple.preference.security?Security" >/dev/null 2>&1 &
+          sleep 14; screencapture -x "$SHOTS/g2-privacy-security.png"
+          note "$ME: Open Anyway: $(press 'System Settings' 'Open Anyway')"
+          sleep 6; screencapture -x "$SHOTS/g3-after-open-anyway.png"
+          note "$ME: windows now: $(osascript -e 'tell application "System Events" to get name of every process whose visible is true' 2>&1)"
+          note "$ME: second Open Anyway: $(press CoreServicesUIAgent 'Open Anyway')"
+          sleep 6; screencapture -x "$SHOTS/g4-password.png"
       - name: Push screenshots and notes
         if: always()
         run: |
@@ -264,17 +280,113 @@ jobs:
           note "$ME: downloaded the candidate $DMG, $(stat -f%z "$dmg") bytes, sha256 $(shasum -a 256 "$dmg" | cut -c1-16)"
           hdiutil attach "$dmg" > "$RUNNER_TEMP/attach.txt"; vol=$(grep -o '/Volumes/.*' "$RUNNER_TEMP/attach.txt" | head -1)
           open "$vol"; sleep 8; screencapture -x "$SHOTS/mi1-disk-image.png"
-          ditto "$vol/AnySpace.app" /Applications/AnySpace.app; hdiutil detach "$vol" -quiet || true
+          ditto "$vol/AnySpace.app" /Applications/AnySpace.app
+          osascript -e 'tell application "Finder" to close every window' 2>/dev/null; hdiutil detach "$vol" -quiet || true
           open /Applications/AnySpace.app; sleep 30; screencapture -x "$SHOTS/mi4-main.png"
           note "$ME: processes: $(pgrep -lf /Applications/AnySpace.app | sed 's#.*/MacOS/##' | tr '\n' ';')"
-          nohup open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" >/dev/null 2>&1 &
-          sleep 10; screencapture -x "$SHOTS/mi5-screen-recording.png"
-          killall "System Settings" 2>/dev/null || true
+      - name: The permission cards, one after another, as a person meets them
+        run: |
+          set +e
+          note() { echo "::notice::$*"; echo "$*" >> "$NOTES"; }
+          . .github/e2e/macui.sh
+          note "$ME: AnySpace window: $(frame AnySpace)"
+          n=0
+          for svc in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServiceListenEvent; do
+            n=$((n+1))
+            screencapture -x "$SHOTS/p$n-card.png"
+            r=$(press AnySpace Configure)
+            if [ "$r" != "pressed " ] && [ "$r" != "pressed" ]; then
+              # Flutter may not show its buttons to System Events: click where Configure sits.
+              set -- $(frame AnySpace)
+              if [ -n "${1:-}" ]; then clickat $(( $1 + 99 )) $(( $2 + 504 )); r="$r; clicked at the card"; fi
+            fi
+            note "$ME: card $n ($svc) Configure: $r"
+            sleep 5; screencapture -x "$SHOTS/p$n-after-configure.png"
+            sleep 6; screencapture -x "$SHOTS/p$n-settings.png"
+            key esc; killall "System Settings" 2>/dev/null
+            sudo python3 - "$svc" <<'PY'
+          import sqlite3, sys, time
+          db = sqlite3.connect('/Library/Application Support/com.apple.TCC/TCC.db')
+          cols = [r[1] for r in db.execute("PRAGMA table_info(access)")]
+          row = {"service": sys.argv[1], "client": "com.naraihospitality.anyspace", "client_type": 0, "auth_value": 2,
+                 "auth_reason": 4, "auth_version": 1, "indirect_object_identifier_type": 0,
+                 "indirect_object_identifier": "UNUSED", "flags": 0, "last_modified": int(time.time()),
+                 "boot_uuid": "UNUSED", "last_reminded": 0}
+          db.execute(f"INSERT OR REPLACE INTO access ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [row.get(c) for c in cols])
+          db.commit()
+          PY
+            pkill -f /Applications/AnySpace.app; sleep 3; open /Applications/AnySpace.app; sleep 20
+          done
+          screencapture -x "$SHOTS/p4-card.png"
+          r=$(press AnySpace Install)
+          note "$ME: the service card's Install: $r"
+          sleep 6; screencapture -x "$SHOTS/p4-after-install.png"
+          key esc
       - name: Remote sessions
         env: { CONNECT: "win", LIMIT: "2100" }
         run: .github/e2e/session.sh
       - name: Push screenshots and notes
         if: always()
+        run: |
+          . .github/e2e/sync.sh
+          publish "e2e-shots-$ME" "$SHOTS"
+
+  browsers:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env: { ME: browsers, PLATFORM: win }
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github/e2e, sparse-checkout-cone-mode: false }
+      - name: Paths
+        shell: bash
+        run: |
+          t=$(cygpath -m "$RUNNER_TEMP"); mkdir -p "$t/shots"
+          echo "SHOTS=$t/shots" >> "$GITHUB_ENV"; echo "NOTES=$t/shots/notes.txt" >> "$GITHUB_ENV"
+      - name: What Edge and Chrome show for the download, and Windows' permission prompt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          . .github/e2e/ui.ps1
+          function Note($m) { Write-Host "::notice::$m"; Add-Content $env:NOTES $m }
+          CloseRunnerPopups | Out-Null; (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+          $url = "$env:SITE/AnySpace-install.exe"
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          $dlEdge = "$env:RUNNER_TEMP\edge-dl"; New-Item -ItemType Directory $dlEdge -Force | Out-Null
+          Start-Process $edge -ArgumentList '--no-first-run', '--no-default-browser-check', "--user-data-dir=$env:RUNNER_TEMP\edge-prof", '--start-maximized', $url
+          Start-Sleep 25; Shot "$env:SHOTS\b1-edge.png"
+          Note "browsers: Edge windows: $((TopWindows) -join ' | ')"
+          $names = @('More actions', 'Keep', 'Show more', 'Keep anyway')
+          $i = 1
+          foreach ($n in $names) { $i++; $ok = PressNamed $n; Start-Sleep 4; Shot "$env:SHOTS\b$i-edge-$($n -replace ' ','-').png"; Note "browsers: Edge $n found: $ok" }
+          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+          $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
+          Start-Process $chrome -ArgumentList '--no-first-run', '--no-default-browser-check', "--user-data-dir=$env:RUNNER_TEMP\chrome-prof", '--start-maximized', $url
+          Start-Sleep 25; Shot "$env:SHOTS\c1-chrome.png"
+          Note "browsers: Chrome windows: $((TopWindows) -join ' | ')"
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+          $f = Get-ChildItem "$env:USERPROFILE\Downloads" -Filter 'AnySpace-install*.exe' -ErrorAction SilentlyContinue
+          Note "browsers: in Downloads: $(($f | ForEach-Object { $_.Name }) -join ', ')"
+          # Windows' own permission prompt, as a PC whose administrator is asked for consent shows it.
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+          $u = Get-ItemProperty $key
+          Note "browsers: UAC EnableLUA $($u.EnableLUA), ConsentPromptBehaviorAdmin $($u.ConsentPromptBehaviorAdmin), PromptOnSecureDesktop $($u.PromptOnSecureDesktop)"
+          if ($u.EnableLUA -eq 1) {
+            Set-ItemProperty $key ConsentPromptBehaviorAdmin 5; Set-ItemProperty $key PromptOnSecureDesktop 0
+            $exe = "$env:RUNNER_TEMP\AnySpace-install.exe"
+            Invoke-WebRequest $url -OutFile $exe -UseBasicParsing
+            Start-Process explorer.exe -ArgumentList "`"$exe`""
+            $t = Get-Date; $win = $null
+            while (-not $win -and ((Get-Date) - $t).TotalSeconds -lt 60) { Start-Sleep 3; $win = FindWindow 'AnySpace - Install' }
+            if ($win) {
+              CloseRunnerPopups | Out-Null; $p = PressFilledButton $win; Note "browsers: pressed Accept and install at $($p -join ',')"
+              Start-Sleep 6; Shot "$env:SHOTS\u1-uac.png"
+              Note "browsers: windows with the prompt: $((TopWindows) -join ' | ')"
+            } else { Note "browsers: no install window" }
+          } else { Note "browsers: UAC is off on this machine, so no prompt to show" }
+      - name: Push screenshots and notes
+        if: always()
+        shell: bash
         run: |
           . .github/e2e/sync.sh
           publish "e2e-shots-$ME" "$SHOTS"

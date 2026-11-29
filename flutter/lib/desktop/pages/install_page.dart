@@ -153,7 +153,8 @@ class _InstallPageBodyState extends State<_InstallPageBody>
       if (!running) {
         t.cancel();
         stoppingService.value = false;
-        serviceNote.value = 'The service is stopped. You can install now.';
+        // The status line above already says the service is stopped.
+        serviceNote.value = '';
       } else if (ticks >= 30) {
         t.cancel();
         stoppingService.value = false;

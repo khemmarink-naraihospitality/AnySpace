@@ -1,0 +1,18 @@
+mac: macOS 15.8.2 on arm64
+mac: downloaded the candidate AnySpace_V1_Mac_AppleSilicon.dmg, 32005720 bytes, sha256 ced27ef820201b32
+mac: volume was /Volumes/AnySpace; app copied: yes
+mac: system TCC: granted 4 services in /Library/Application Support/com.apple.TCC/TCC.db
+mac: user TCC: granted 4 services in /Users/runner/Library/Application Support/com.apple.TCC/TCC.db
+mac: processes: AnySpace;
+mac: setting the password over IPC: Y
+mac: ID has 10 characters
+mac: handed the session details to winctl
+mac: connecting to win (ID of 0 characters)
+mac: winctl has finished its session
+mac: 2 AnySpace log files
+mac: Gatekeeper: assessments enabled
+mac: assessment: /Applications/AnySpace.app: rejected 
+mac: Done: not found 
+mac: Open Anyway: not found 
+mac: windows now: Finder, System Settings
+mac: second Open Anyway: not found 

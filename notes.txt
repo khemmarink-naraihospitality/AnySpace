@@ -1,0 +1,21 @@
+win: Microsoft Windows Server 2022 Datacenter 10.0.20348.0
+win: downloaded AnySpace-install.exe, 26575872 bytes, sha256 2de509dbc9dd369f
+win: UAC EnableLUA 1, ConsentPromptBehaviorAdmin 0, PromptOnSecureDesktop 1
+win: runner pop-ups closed: 
+win: windows while waiting: C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent | Program Manager
+win: SmartScreen: More info found by name True, Run anyway found by name True
+win: install window at 112,64,800,600; SmartScreen or warning shown: True
+win: pressed the filled button at 600,487,157,29
+win: service Running after 1s
+win: after Install: service Running, AnySpace.exe True, desktop icon True, start menu True
+win: windows now: AnySpace | C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent | Program Manager
+win: Defender detections: none
+win: setting the password: 
+win: ID has 0 characters
+win: handed the session details to mac
+win: handed the session details to winctl
+win: mac has finished its session
+win: winctl has finished its session
+win: handed the session details to macintel
+win: macintel has finished its session
+win: 4 AnySpace log files

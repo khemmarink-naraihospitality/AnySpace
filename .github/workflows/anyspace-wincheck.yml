@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   install:
@@ -59,3 +59,86 @@ jobs:
           Note "crash events: $(if ($err) { ($err | Select-Object -First 3 | ForEach-Object { $_.Message -replace '\s+', ' ' }) -join ' || ' } else { 'none' })"
           $d = Get-MpThreatDetection -ErrorAction SilentlyContinue
           Note "defender detections: $(if ($d) { ($d | ForEach-Object { "$($_.ThreatID): $($_.Resources -join ';')" }) -join ' | ' } else { 'none' })"
+
+  reinstall-ui:
+    # Installs once, then opens the install window again (the file name ends in install.exe)
+    # to see the "already installed" banner and the Stop Service button, presses that button
+    # through UI Automation, and pushes screenshots to the branch anyspace-shots.
+    runs-on: windows-2022
+    steps:
+      - name: Install, reopen the install window, press Stop Service
+        shell: pwsh
+        run: |
+          function Note($m) { Write-Host "::notice::$m" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          Add-Type @"
+          using System; using System.Runtime.InteropServices;
+          public static class M { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);
+            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }
+          "@
+          [M]::SetProcessDPIAware() | Out-Null
+          $shots = "$env:RUNNER_TEMP\shots"; New-Item -ItemType Directory $shots | Out-Null
+          function Shot($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$shots\$name.png"); $g.Dispose(); $bmp.Dispose()
+          }
+          function Svc { (Get-Service AnySpace -ErrorAction SilentlyContinue).Status }
+          $exe = "$env:RUNNER_TEMP\AnySpace_V1.exe"
+          Invoke-WebRequest https://github.com/khemmarink-naraihospitality/AnySpace/releases/download/anyspace-test/rustdesk-1.5.3-x86_64.exe -OutFile $exe
+          Note "sha256 $((Get-FileHash $exe).Hash.ToLower().Substring(0,16))"
+          Start-Process -FilePath $exe -ArgumentList '--silent-install'
+          $t = Get-Date
+          while ((Svc) -ne 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 180) { Start-Sleep 3 }
+          Start-Sleep 15
+          Note "after first install: service $(Svc)"
+          Get-Process | Where-Object { $_.ProcessName -like '*AnySpace*' } | Where-Object { $_.SessionId -ne 0 } | Stop-Process -Force -ErrorAction SilentlyContinue
+          $inst = "$env:RUNNER_TEMP\AnySpace-install.exe"; Copy-Item $exe $inst
+          Start-Process -FilePath $inst
+          Start-Sleep 30
+          Shot "1-reopened"
+          $root = [System.Windows.Automation.AutomationElement]::RootElement
+          $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Stop Service')
+          $btn = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+          if ($btn) {
+            $r = $btn.Current.BoundingRectangle
+            Note "Stop Service button found at $r, enabled=$($btn.Current.IsEnabled)"
+            [M]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 300
+            [M]::mouse_event(2, 0, 0, 0, 0); [M]::mouse_event(4, 0, 0, 0, 0)
+            $t = Get-Date
+            while ((Svc) -eq 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 40) { Start-Sleep 2 }
+            Start-Sleep 3
+            Note "after Stop Service: service $(Svc) after $([int]((Get-Date) - $t).TotalSeconds)s"
+            Shot "2-after-stop"
+          } else {
+            Note "Stop Service button not found through UI Automation; service $(Svc)"
+            $names = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -First 60
+            Note "names: $($names -join ' | ')"
+          }
+          $installCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Install')
+          $ib = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $installCond)
+          if ($ib) {
+            $r = $ib.Current.BoundingRectangle
+            [M]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 300
+            [M]::mouse_event(2, 0, 0, 0, 0); [M]::mouse_event(4, 0, 0, 0, 0)
+            Start-Sleep 5; Shot "3-install-pressed"
+            $t = Get-Date
+            while ((Svc) -ne 'Running' -and ((Get-Date) - $t).TotalSeconds -lt 120) { Start-Sleep 3 }
+            Start-Sleep 10
+            Note "after Install over it: service $(Svc), exe $(Test-Path "$env:ProgramFiles\AnySpace\AnySpace.exe")"
+            Shot "4-after-install"
+          } else { Note "Install button not found" }
+          $d = Get-MpThreatDetection -ErrorAction SilentlyContinue
+          Note "defender detections: $(if ($d) { 'some' } else { 'none' })"
+      - name: Push screenshots to anyspace-shots
+        if: always()
+        shell: pwsh
+        run: |
+          cd "$env:RUNNER_TEMP\shots"
+          git init -q; git checkout -q -b anyspace-shots
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "screenshots $env:GITHUB_RUN_ID"
+          git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" anyspace-shots

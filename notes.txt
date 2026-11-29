@@ -1,0 +1,5 @@
+winctl: Microsoft Windows Server 2025 Datacenter 10.0.26100.0
+winctl: downloaded, sha256 2de509dbc9dd369f
+winctl: service Running after 45s; windows: System Properties | C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent | Program Manager
+winctl: connecting to win (ID of 0 characters)
+winctl: connecting to mac (ID of 10 characters)

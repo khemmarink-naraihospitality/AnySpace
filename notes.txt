@@ -1,0 +1,10 @@
+browsers: Edge windows: Untitled - Profile 1 - Microsoft​ Edge | C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent | Program Manager
+browsers: Edge More actions found: False
+browsers: Edge Keep found: False
+browsers: Edge Show more found: False
+browsers: Edge Keep anyway found: False
+browsers: Chrome windows: Untitled - Google Chrome | C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent | Program Manager
+browsers: in Downloads: 
+browsers: UAC EnableLUA 1, ConsentPromptBehaviorAdmin 0, PromptOnSecureDesktop 1
+browsers: pressed Accept and install at 600,487,157,29
+browsers: windows with the prompt: C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent | AnySpace | Program Manager

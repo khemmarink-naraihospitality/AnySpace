@@ -2763,6 +2763,17 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
+    // AnySpace: what the install window shows before installing over an earlier install.
+    if key == "anyspace-install-state" {
+        #[cfg(target_os = "windows")]
+        return serde_json::json!({
+            "installed": crate::platform::is_installed(),
+            "service": crate::platform::is_self_service_running(),
+        })
+        .to_string();
+        #[cfg(not(target_os = "windows"))]
+        return serde_json::json!({"installed": false, "service": false}).to_string();
+    }
     if key == "is-printer-installed" {
         #[cfg(target_os = "windows")]
         {
@@ -2872,6 +2883,17 @@ fn verified_update_artifact_for_release_page_url(
 }
 
 pub fn main_set_common(_key: String, _value: String) {
+    // AnySpace: stop the installed service from the install window. `sc` needs an
+    // administrator, so it is started through the UAC prompt; the page then watches
+    // `anyspace-install-state` until the service has stopped.
+    #[cfg(target_os = "windows")]
+    if _key == "anyspace-stop-service" {
+        let service = get_app_name();
+        if let Err(e) = crate::platform::run_uac("sc.exe", &format!("stop \"{service}\"")) {
+            log::error!("Failed to stop the {} service: {}", service, e);
+        }
+        return;
+    }
     #[cfg(target_os = "windows")]
     if _key == "install-printer" && crate::platform::is_win_10_or_greater() {
         std::thread::spawn(move || {

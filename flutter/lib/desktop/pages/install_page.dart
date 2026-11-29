@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -72,6 +73,12 @@ class _InstallPageBodyState extends State<_InstallPageBody>
   final RxBool showProgress = false.obs;
   final RxBool btnEnabled = true.obs;
   final RxBool cancelEnabled = true.obs;
+  // AnySpace: an earlier install on this computer, and whether its service runs.
+  final RxBool alreadyInstalled = false.obs;
+  final RxBool serviceRunning = false.obs;
+  final RxBool stoppingService = false.obs;
+  final RxString serviceNote = ''.obs;
+  Timer? _serviceWatch;
 
   // todo move to theme.
   final buttonStyle = OutlinedButton.styleFrom(
@@ -114,10 +121,51 @@ class _InstallPageBodyState extends State<_InstallPageBody>
     if (printer.value) {
       _loadPrinterStatus();
     }
+    _readInstallState();
+  }
+
+  /// Reads whether AnySpace is already installed here and its service is running.
+  bool _readInstallState() {
+    if (!isWindows) return false;
+    try {
+      final state =
+          jsonDecode(bind.mainGetCommonSync(key: 'anyspace-install-state'));
+      alreadyInstalled.value = state['installed'] == true;
+      serviceRunning.value = state['service'] == true;
+    } catch (e) {
+      debugPrint('Failed to read the install state: $e');
+    }
+    return serviceRunning.value;
+  }
+
+  /// Stops the installed service (Windows asks for an administrator first),
+  /// then watches for up to 30 seconds until it has stopped.
+  void stopService() {
+    if (stoppingService.value) return;
+    stoppingService.value = true;
+    serviceNote.value = 'Stopping the service. Allow it in the Windows prompt.';
+    bind.mainSetCommon(key: 'anyspace-stop-service', value: '');
+    var ticks = 0;
+    _serviceWatch?.cancel();
+    _serviceWatch = Timer.periodic(const Duration(seconds: 1), (t) {
+      ticks += 1;
+      final running = _readInstallState();
+      if (!running) {
+        t.cancel();
+        stoppingService.value = false;
+        serviceNote.value = 'The service is stopped. You can install now.';
+      } else if (ticks >= 30) {
+        t.cancel();
+        stoppingService.value = false;
+        serviceNote.value =
+            'The service is still running. Press Stop Service again and allow the Windows prompt.';
+      }
+    });
   }
 
   @override
   void dispose() {
+    _serviceWatch?.cancel();
     windowManager.removeListener(this);
     super.dispose();
   }
@@ -207,6 +255,44 @@ class _InstallPageBodyState extends State<_InstallPageBody>
                   ),
                 ],
               ).marginSymmetric(vertical: 2 * em),
+              Obx(() => alreadyInstalled.value
+                  ? Container(
+                      padding: EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: MyTheme.accent.withOpacity(0.08),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: MyTheme.accent),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.inventory_2_outlined, size: 28)
+                              .marginOnly(right: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '$appName is already installed on this computer.',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600),
+                                ),
+                                Text(serviceRunning.value
+                                        ? 'Its service is running. Stop the service, then install to replace it.'
+                                        : 'Its service is stopped. Install replaces it.')
+                                    .marginOnly(top: 4),
+                                if (serviceNote.value.isNotEmpty)
+                                  Text(serviceNote.value,
+                                          style: TextStyle(
+                                              color: MyTheme.accent,
+                                              fontSize: 13))
+                                      .marginOnly(top: 4),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ).marginOnly(bottom: 2 * em)
+                  : const SizedBox.shrink()),
               Option(startmenu, label: 'Create start menu shortcuts')
                   .marginOnly(bottom: 7),
               Option(desktopicon, label: 'Create desktop icon')
@@ -269,10 +355,26 @@ class _InstallPageBodyState extends State<_InstallPageBody>
                       style: buttonStyle,
                     ).marginOnly(right: 10),
                   ),
+                  Obx(() => alreadyInstalled.value
+                      ? OutlinedButton.icon(
+                          icon: Icon(Icons.stop_circle_outlined, size: 16),
+                          label: Text(stoppingService.value
+                              ? 'Stopping...'
+                              : 'Stop Service'),
+                          onPressed: btnEnabled.value &&
+                                  serviceRunning.value &&
+                                  !stoppingService.value
+                              ? stopService
+                              : null,
+                          style: buttonStyle,
+                        ).marginOnly(right: 10)
+                      : const SizedBox.shrink()),
                   Obx(
                     () => ElevatedButton.icon(
                       icon: Icon(Icons.done_rounded, size: 16),
-                      label: Text(translate('Accept and Install')),
+                      label: Text(alreadyInstalled.value
+                          ? 'Install'
+                          : translate('Accept and Install')),
                       onPressed: btnEnabled.value ? install : null,
                       style: buttonStyle,
                     ),

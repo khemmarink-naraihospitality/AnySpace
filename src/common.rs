@@ -2509,6 +2509,14 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 pub fn load_custom_client() {
     // AnySpace, the Narai Hospitality Group build of RustDesk.
     *config::APP_NAME.write().unwrap() = "AnySpace".to_owned();
+    if !crate::anyspace_server::HOST.is_empty() {
+        let mut settings = config::OVERWRITE_SETTINGS.write().unwrap();
+        settings.insert(
+            "custom-rendezvous-server".to_owned(),
+            crate::anyspace_server::HOST.to_owned(),
+        );
+        settings.insert("key".to_owned(), crate::anyspace_server::KEY.to_owned());
+    }
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());

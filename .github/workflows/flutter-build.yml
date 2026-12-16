@@ -986,7 +986,10 @@ jobs:
 
       - name: Install build runtime
         run: |
-          brew install llvm create-dmg
+          # No `llvm` (as upstream RustDesk, 16-Dec-2026): bindgen loads Xcode's libclang first, and
+          # Homebrew has no Intel bottles, so `brew install llvm` built LLVM from source and the
+          # x86_64 job hung here for hours.
+          brew install create-dmg
           # pkg-config is handled in a separate step, because it may be already installed by `macos-latest`(14.7.1) runner
           if command -v pkg-config &>/dev/null; then
               echo "pkg-config is already installed"

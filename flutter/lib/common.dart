@@ -249,9 +249,18 @@ class MyTheme {
   MyTheme._();
 
   static const Color grayBg = Color(0xFFF6EFE0);
-  static const Color accent = Color(0xFF152A00); // Narai Green
-  static const Color accent50 = Color(0x77152A00);
-  static const Color accent80 = Color(0xAA152A00);
+  // The accent follows the theme: Narai Green on the light theme, a lighter leaf green on
+  // the dark one (Narai Green on the dark background could not be read: the Settings title,
+  // its selected menu item and the selected tab's icon vanished).
+  static const Color accentLight = Color(0xFF152A00); // Narai Green
+  static const Color accentLight50 = Color(0x77152A00);
+  static const Color accentLight80 = Color(0xAA152A00);
+  static const Color accentDark = Color(0xFF6FA02E); // leaf green: 5.7:1 on the dark background
+  static const Color accentDark50 = Color(0x776FA02E);
+  static const Color accentDark80 = Color(0xAA6FA02E);
+  static Color get accent => isDark ? accentDark : accentLight;
+  static Color get accent50 => isDark ? accentDark50 : accentLight50;
+  static Color get accent80 => isDark ? accentDark80 : accentLight80;
   static const Color canvasColor = Color(0xFF212121);
   static const Color border = Color(0xFFCCCCCC);
   static const Color idColor = Color(0xFF00B6F0);
@@ -411,7 +420,7 @@ class MyTheme {
         bodySmall: TextStyle(fontSize: 12, color: Colors.black87, height: 1.25),
         bodyMedium:
             TextStyle(fontSize: 14, color: Colors.black87, height: 1.25),
-        labelLarge: TextStyle(fontSize: 16.0, color: MyTheme.accent80)),
+        labelLarge: TextStyle(fontSize: 16.0, color: MyTheme.accentLight80)),
     cardColor: grayBg,
     hintColor: Color(0xFFAAAAAA),
     visualDensity: VisualDensity.adaptivePlatformDensity,
@@ -434,7 +443,7 @@ class MyTheme {
         : mobileTextButtonTheme,
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        backgroundColor: MyTheme.accent,
+        backgroundColor: MyTheme.accentLight,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8.0),
         ),
@@ -457,7 +466,7 @@ class MyTheme {
         style:
             MenuStyle(backgroundColor: MaterialStatePropertyAll(Colors.white))),
     colorScheme: ColorScheme.light(
-        primary: accent, secondary: accent, background: grayBg),
+        primary: accentLight, secondary: accentLight, background: grayBg),
     popupMenuTheme: PopupMenuThemeData(
         color: Colors.white,
         shape: RoundedRectangleBorder(
@@ -513,7 +522,7 @@ class MyTheme {
       labelLarge: TextStyle(
         fontSize: 16.0,
         fontWeight: FontWeight.bold,
-        color: accent80,
+        color: accentDark80,
       ),
     ),
     cardColor: Color(0xFF24252B),
@@ -567,8 +576,8 @@ class MyTheme {
         style: MenuStyle(
             backgroundColor: MaterialStatePropertyAll(Color(0xFF121212)))),
     colorScheme: ColorScheme.dark(
-      primary: Colors.blue,
-      secondary: accent,
+      primary: accentDark,
+      secondary: accentDark,
       background: Color(0xFF24252B),
     ),
     popupMenuTheme: PopupMenuThemeData(
@@ -587,7 +596,22 @@ class MyTheme {
     return themeModeFromString(bind.mainGetLocalOption(key: kCommConfKeyTheme));
   }
 
+  // The preference, read once and kept here, so the accent getters make no call into Rust.
+  static ThemeMode? _themePreference;
+
+  /// Whether the dark theme is showing: the preference, or the system's look when it follows
+  /// the system.
+  static bool get isDark {
+    final preference = _themePreference ??= getThemeModePreference();
+    if (preference == ThemeMode.system) {
+      return WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+          Brightness.dark;
+    }
+    return preference == ThemeMode.dark;
+  }
+
   static Future<void> changeDarkMode(ThemeMode mode) async {
+    _themePreference = mode;
     Get.changeThemeMode(mode);
     if (desktopType == DesktopType.main || isAndroid || isIOS || isWeb) {
       if (mode == ThemeMode.system) {
@@ -935,7 +959,7 @@ class OverlayDialogManager {
                                   style: flatButtonStyle,
                                   onPressed: cancel,
                                   child: Text(translate('Cancel'),
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           color: MyTheme.accent)))))
                 ])),
         onCancel: showCancel ? cancel : null,

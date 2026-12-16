@@ -84,7 +84,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     TextStyle? cream(TextStyle? s) => s?.copyWith(color: MyTheme.cream);
     return base.copyWith(
       colorScheme: base.colorScheme
-          .copyWith(background: MyTheme.accent, onBackground: MyTheme.cream),
+          .copyWith(background: MyTheme.accentLight, onBackground: MyTheme.cream),
       textTheme: base.textTheme.copyWith(
         titleLarge: cream(base.textTheme.titleLarge),
         titleMedium: cream(base.textTheme.titleMedium),

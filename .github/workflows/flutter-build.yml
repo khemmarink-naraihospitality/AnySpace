@@ -196,6 +196,16 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      # The windows-2022 image no longer ships unzip, which Flutter needs (upstream RustDesk did
+      # the same on 16-Dec-2026); without it "Replace engine" failed within a minute.
+      - name: Ensure unzip is available for Flutter
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            choco install unzip --yes --no-progress
+            echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
+          fi
+
       - name: Install flutter
         id: flutter
         # arm64 builds with FLUTTER_WINDOWS_ARM_VERSION (>=3.44); x64 stays on FLUTTER_VERSION.

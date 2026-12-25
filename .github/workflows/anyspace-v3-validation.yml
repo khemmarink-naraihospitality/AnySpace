@@ -1,0 +1,38 @@
+name: AnySpace V3 endpoint validation
+on:
+  push:
+    branches: [feat/anyspace-v3]
+    paths: ['endpoint/windows/**', '.github/workflows/anyspace-v3-validation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate-windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Parse PowerShell scripts
+        shell: powershell
+        run: |
+          Get-ChildItem endpoint/windows/*.ps1 | ForEach-Object {
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw "PowerShell syntax check failed: $($_.Name)" }
+          }
+      - name: Collect test runner inventory without transmitting
+        shell: powershell
+        run: |
+          $output=Join-Path $env:RUNNER_TEMP "inventory-test.json"
+          $id=[guid]::NewGuid().ToString()
+          try {
+            & endpoint/windows/Collect-EndpointInventory.ps1 -DeviceId $id -OutputPath $output
+            $r=Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
+            if ($r.schema_version -ne 1 -or $r.device_id -ne $id -or -not $r.hostname) { throw "Invalid report envelope" }
+            foreach ($key in @('os','hardware','ip_addresses','software','defender','firewall','patches','local_users','errors')) {
+              if ($key -notin $r.PSObject.Properties.Name) { throw "Missing report field: $key" }
+            }
+            Write-Host 'Report envelope validated. No inventory has been transmitted.'
+          } finally { Remove-Item -LiteralPath $output -Force -ErrorAction SilentlyContinue }

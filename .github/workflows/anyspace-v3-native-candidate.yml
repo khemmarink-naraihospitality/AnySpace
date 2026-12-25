@@ -1,0 +1,79 @@
+name: AnySpace V3 native monitor candidate
+on:
+  push:
+    branches: [feat/anyspace-v3-native-monitor]
+    paths: ['endpoint/windows/native/**','endpoint/windows/AnySpaceV3Native.iss','.github/workflows/anyspace-v3-native-candidate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate-build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Build self-contained monitoring application
+        shell: powershell
+        working-directory: endpoint/windows/native
+        run: |
+          dotnet --list-sdks
+          dotnet publish AnySpaceEndpoint.csproj -c Release -r win-x64 --self-contained true -o publish
+          if ($LASTEXITCODE -ne 0) { throw 'Native monitoring compilation failed.' }
+          if (-not (Test-Path -LiteralPath 'publish/AnySpaceEndpoint.exe')) { throw 'Native application missing.' }
+          Copy-Item -LiteralPath 'publish/AnySpaceEndpoint.exe' -Destination '../AnySpaceEndpoint.exe'
+      - name: Validate native application and offline inventory (no enrollment or report)
+        shell: powershell
+        working-directory: endpoint/windows
+        run: |
+          $exe=(Resolve-Path 'AnySpaceEndpoint.exe').Path
+          foreach ($mode in @('--preflight','--test-inventory')) {
+            $p=Start-Process -FilePath $exe -ArgumentList $mode -PassThru -Wait
+            if ($p.ExitCode -ne 0) { throw "Native application $mode failed with status $($p.ExitCode)" }
+          }
+          Write-Host 'Native executable preflight and offline inventory schema checks passed; no task installed and no inventory transmitted.'
+      - name: Fetch immutable native Health artifact and verify provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: powershell
+        working-directory: endpoint/windows
+        run: |
+          $artifactId=17823495999
+          $headers=@{ Authorization=("Bearer "+$env:GH_TOKEN); Accept='application/vnd.github+json'; 'X-GitHub-Api-Version'='2022-11-28' }
+          $uri="https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$artifactId"
+          $meta=Invoke-RestMethod -Uri $uri -Headers $headers
+          if ($meta.id -ne $artifactId -or $meta.expired -or $meta.name -ne 'AnySpace-V3-native-Health-Windows' -or $meta.workflow_run.id -ne 51715744014 -or $meta.workflow_run.head_sha -ne '54735fd2cd46310b9732fe7ae582fb5b9fd7993c' -or $meta.digest -ne 'sha256:9f71b739ee8806909a363e80417b8978e1a86376d7a2f27a915ef7af77d8dac3') { throw 'Native artifact provenance mismatch' }
+          $zip=Join-Path $env:RUNNER_TEMP 'anyspace-health-native.zip'
+          Invoke-WebRequest -UseBasicParsing -Uri "$uri/zip" -Headers $headers -OutFile $zip
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant() -ne '9f71b739ee8806909a363e80417b8978e1a86376d7a2f27a915ef7af77d8dac3') { throw 'Native artifact ZIP integrity mismatch' }
+          $dir=Join-Path $env:RUNNER_TEMP 'anyspace-health-native'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $native=Join-Path $dir 'AnySpace_V.3-native-install.exe'
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $native).Hash.ToLowerInvariant() -ne '69027bc12ff8ef0897abe94408226e6c27af3844e4c51404f47052a0c26a674d') { throw 'Native installer integrity mismatch' }
+          Copy-Item -LiteralPath $native -Destination 'AnySpace_V.3-native-install.exe'
+          Write-Host 'Native Health installer SHA-256: 69027bc12ff8ef0897abe94408226e6c27af3844e4c51404f47052a0c26a674d'
+      - name: Compile native combined candidate
+        shell: powershell
+        working-directory: endpoint/windows
+        run: |
+          $sha=(Get-FileHash -Algorithm SHA256 -LiteralPath 'AnySpaceEndpoint.exe').Hash.ToLowerInvariant()
+          Write-Host "Native monitoring executable SHA-256: $sha"
+          $iscc=Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path -LiteralPath $iscc)) { throw "Inno Setup 6 unavailable on runner." }
+          & $iscc "/DMonitorSha=$sha" "AnySpaceV3Native.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed." }
+          if (-not (Test-Path -LiteralPath "output/AnySpace_V.3-install.exe")) { throw "Candidate missing." }
+          $hash=(Get-FileHash -Algorithm SHA256 "output/AnySpace_V.3-install.exe").Hash.ToLowerInvariant()
+          "$hash  AnySpace_V.3-install.exe" | Set-Content -LiteralPath "output/AnySpace_V.3-install.exe.sha256" -Encoding ascii
+          Write-Host "Native combined candidate SHA-256: $hash"
+          Write-Host "Native combined candidate size: $((Get-Item -LiteralPath 'output/AnySpace_V.3-install.exe').Length)"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: AnySpace-V3-Native-Monitor-Windows-candidate
+          path: |
+            endpoint/windows/output/AnySpace_V.3-install.exe
+            endpoint/windows/output/AnySpace_V.3-install.exe.sha256
+          if-no-files-found: error
+          retention-days: 7

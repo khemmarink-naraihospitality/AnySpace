@@ -11,7 +11,9 @@ internal static class Program
             switch(args[0])
             {
                 case "--preflight":
-                    return Agent.IsElevated()?0:21;
+                    return Agent.Preflight();
+                case "--test-setup-preflight":
+                    return Agent.TestPreflight();
                 case "--test-inventory":
                     // Offline CI validates shape, not any live enrollment or report. No local inventory is printed.
                     var id=Guid.NewGuid();

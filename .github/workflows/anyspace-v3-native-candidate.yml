@@ -24,16 +24,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native monitoring compilation failed.' }
           if (-not (Test-Path -LiteralPath 'publish/AnySpaceEndpoint.exe')) { throw 'Native application missing.' }
           Copy-Item -LiteralPath 'publish/AnySpaceEndpoint.exe' -Destination '../AnySpaceEndpoint.exe'
-      - name: Validate native application and offline inventory (no enrollment or report)
+      - name: Validate actual Task Scheduler lookup, clean and simulated existing states, and offline inventory
         shell: powershell
         working-directory: endpoint/windows
         run: |
           $exe=(Resolve-Path 'AnySpaceEndpoint.exe').Path
-          foreach ($mode in @('--preflight','--test-inventory')) {
-            $p=Start-Process -FilePath $exe -ArgumentList $mode -PassThru -Wait
-            if ($p.ExitCode -ne 0) { throw "Native application $mode failed with status $($p.ExitCode)" }
+          foreach ($mode in @('--preflight','--test-setup-preflight','--test-inventory')) {
+            $err=Join-Path $env:RUNNER_TEMP ('anyspace-diagnostic-'+[guid]::NewGuid().ToString()+'.txt')
+            try {
+              $p=Start-Process -FilePath $exe -ArgumentList $mode -RedirectStandardError $err -PassThru -Wait
+              Get-Content -LiteralPath $err
+              if ($p.ExitCode -ne 0) { throw "Native application $mode failed with status $($p.ExitCode)" }
+            } finally { Remove-Item -LiteralPath $err -Force -ErrorAction SilentlyContinue }
           }
-          Write-Host 'Native executable preflight and offline inventory schema checks passed; no task installed and no inventory transmitted.'
+          Write-Host 'Actual Task Scheduler lookup, clean and simulated ACL/enrollment-state preflight and offline inventory checks passed; no task installed or inventory transmitted.'
       - name: Fetch immutable native Health artifact and verify provenance
         env:
           GH_TOKEN: ${{ github.token }}

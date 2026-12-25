@@ -2,15 +2,25 @@
 #requires -RunAsAdministrator
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][uri]$ApiBaseUri
+    [Parameter(Mandatory)][uri]$ApiBaseUri,
+    [switch]$PreflightOnly
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
+# A fixed status code is the only diagnostic emitted; do not print API responses, tokens,
+# enrollment codes, local accounts or arbitrary exception messages.
+$stage=21
+trap {
+    Write-Host ('AnySpace monitoring failed at stage ' + $stage)
+    exit $stage
+}
 if (-not [Environment]::Is64BitProcess -or $env:OS -ne 'Windows_NT') { throw 'Use 64-bit Windows PowerShell.' }
+$stage=22
 if ($ApiBaseUri.Scheme -ne 'https' -or $ApiBaseUri.UserInfo -or $ApiBaseUri.Query -or $ApiBaseUri.Fragment) { throw 'Use the approved HTTPS AnySpace API base URL.' }
 $base = $ApiBaseUri.AbsoluteUri.TrimEnd('/')
 $root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'AnySpaceEndpoint'
 $taskName = 'AnySpace Endpoint Inventory'
+$stage=23
 # Enrollment is local, visible, and opt-in; no credentials stored in the repository.
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -26,6 +36,15 @@ function Assert-ProtectedDirectory {
         if($access.IdentityReference.Value -notin $trusted){throw 'Unexpected monitoring directory access.'}
     }
 }
+$stage=24
+foreach($name in $monitorFiles){
+    if(-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $name) -PathType Leaf)){throw 'Missing required monitoring file.'}
+}
+if($PreflightOnly){
+    if(Test-Path -LiteralPath $root){Assert-ProtectedDirectory}
+    Write-Host 'AnySpace monitoring preflight passed; no files changed, tasks run or network requests made.'
+    exit 0
+}
 if (Test-Path -LiteralPath $root) {
     Assert-ProtectedDirectory
     $configPath=Join-Path $root 'config.json'
@@ -37,6 +56,7 @@ if (Test-Path -LiteralPath $root) {
     if([string]$cfg.report_uri -ne "$base/report" -or -not $cfg.token_dpapi -or -not $cfg.device_id){throw 'Existing enrollment is invalid. Contact IT.'}
     $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if(-not $task){throw 'Existing monitoring task is missing. Contact IT before upgrading.'}
+    $stage=29
     $answer=[Windows.Forms.MessageBox]::Show("Keep the existing Property (" + [string]$cfg.property_name + ") and update monitoring files?",'AnySpace V.3','YesNo','Question')
     if($answer -ne [Windows.Forms.DialogResult]::Yes){exit 2}
     $backup=Join-Path $root ("backup-"+[guid]::NewGuid().ToString('N'))
@@ -61,6 +81,7 @@ if (Test-Path -LiteralPath $root) {
     }
     return
 }
+$stage=23
 $form = New-Object Windows.Forms.Form
 $form.Text = 'AnySpace V.3 - Endpoint monitoring'
 $form.Size = New-Object Drawing.Size(540,300)
@@ -98,6 +119,7 @@ if($form.ShowDialog() -ne 'OK'){ $form.Dispose(); exit 2 }
 $property=[string]$drop.SelectedItem
 $enrollmentCode=$code.Text.Trim()
 $form.Dispose()
+$stage=24
 # Create protected destination before copying anything; never write into a directory supplied by the user.
 $sec=New-Object Security.AccessControl.DirectorySecurity
 $sec.SetAccessRuleProtection($true,$false)
@@ -111,13 +133,16 @@ if(Test-Path -LiteralPath $root){throw 'Monitoring directory already exists.'}
 [void][IO.Directory]::CreateDirectory($root,$sec)
 Assert-ProtectedDirectory
 try {
+    $stage=25
     foreach($name in $monitorFiles){
         $source=Join-Path $PSScriptRoot $name
         if(-not (Test-Path -LiteralPath $source -PathType Leaf)){throw "Missing setup file: $name"}
         Copy-Item -LiteralPath $source -Destination (Join-Path $root $name) -ErrorAction Stop
     }
+    $stage=26
     $reg=Invoke-RestMethod -Method Post -Uri "$base/enroll" -Headers @{Authorization=('Bearer '+$enrollmentCode)} -ContentType 'application/json' -Body (@{property_name=$property}|ConvertTo-Json -Compress) -TimeoutSec 30 -MaximumRedirection 0
     $enrollmentCode=''
+    $stage=27
     $tokenBytes=[Text.Encoding]::UTF8.GetBytes([string]$reg.token)
     $entropy=[Text.Encoding]::UTF8.GetBytes('AnySpace Endpoint Token v1')
     try{
@@ -126,6 +151,7 @@ try {
         $cfg|ConvertTo-Json -Compress|Set-Content -LiteralPath (Join-Path $root 'config.json') -Encoding UTF8
     }finally{[Array]::Clear($tokenBytes,0,$tokenBytes.Length);$reg=$null}
     # Use existing Windows policy; do not bypass or alter execution policy or antivirus.
+    $stage=28
     $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $arg='-NoProfile -NonInteractive -File "'+(Join-Path $root 'Run-EndpointInventory.ps1')+'"'
     $action=New-ScheduledTaskAction -Execute $ps -Argument $arg
@@ -138,6 +164,5 @@ try {
     [void][Windows.Forms.MessageBox]::Show('Monitoring setup is installed. Check the first successful report in the console before deploying another device.','AnySpace')
 } catch {
     # Do not delete pre-existing files or tasks; the newly provisioned device can be revoked from the console.
-    [void][Windows.Forms.MessageBox]::Show('Monitoring setup did not complete. Do not deploy it further. Ask IT to review the local installation and enrollment.','AnySpace')
     throw
 }

@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   validate-windows:
     runs-on: windows-2022
@@ -36,6 +37,23 @@ jobs:
             }
             Write-Host 'Report envelope validated. No inventory has been transmitted.'
           } finally { Remove-Item -LiteralPath $output -Force -ErrorAction SilentlyContinue }
+      - name: Validate monitoring preflight without installation or network
+        shell: powershell
+        run: |
+          $ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $script=(Resolve-Path 'endpoint/windows/Setup-EndpointMonitoring.ps1').Path
+          & $ps -NoProfile -NonInteractive -STA -File $script -ApiBaseUri 'https://one.nhgspace.com/api/anyspace' -PreflightOnly
+          if ($LASTEXITCODE -ne 0) { throw "Preflight failed with status $LASTEXITCODE" }
+          & $ps -NoProfile -NonInteractive -STA -File $script -ApiBaseUri 'http://localhost' -PreflightOnly
+          if ($LASTEXITCODE -ne 22) { throw "Expected invalid URL status 22, got $LASTEXITCODE" }
+          $empty=Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          try {
+            [void](New-Item -ItemType Directory -Path $empty)
+            Copy-Item -LiteralPath $script -Destination $empty
+            & $ps -NoProfile -NonInteractive -STA -File (Join-Path $empty 'Setup-EndpointMonitoring.ps1') -ApiBaseUri 'https://one.nhgspace.com/api/anyspace' -PreflightOnly
+            if ($LASTEXITCODE -ne 24) { throw "Expected missing files status 24, got $LASTEXITCODE" }
+            Write-Host 'Preflight regression tests passed; no enrollment or installation attempted.'
+          } finally { Remove-Item -LiteralPath $empty -Recurse -Force -ErrorAction SilentlyContinue }
   build-candidate:
     needs: validate-windows
     runs-on: windows-2022
@@ -44,22 +62,44 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-      - name: Verify existing V2 installer and compile candidate
+      - name: Fetch immutable native Health artifact and verify provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: powershell
         working-directory: endpoint/windows
         run: |
-          Invoke-WebRequest -UseBasicParsing -Uri "https://nhgspace.com/download/AnySpace_V.2-install.exe" -OutFile "AnySpace_V2-install.exe"
-          $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath "AnySpace_V2-install.exe").Hash.ToLowerInvariant()
-          if ($hash -ne '7231aa7fbd50eedd6792382d807c8d13c08f026c86ca09382cb10d410804e0f7') { throw "Existing V2 installer hash changed. Stop for review." }
+          $artifactId=17823495999
+          $headers=@{ Authorization=("Bearer "+$env:GH_TOKEN); Accept='application/vnd.github+json'; 'X-GitHub-Api-Version'='2022-11-28' }
+          $uri="https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$artifactId"
+          $meta=Invoke-RestMethod -Uri $uri -Headers $headers
+          if ($meta.id -ne $artifactId -or $meta.expired -or $meta.name -ne 'AnySpace-V3-native-Health-Windows' -or $meta.workflow_run.id -ne 51715744014 -or $meta.workflow_run.head_sha -ne '54735fd2cd46310b9732fe7ae582fb5b9fd7993c' -or $meta.digest -ne 'sha256:9f71b739ee8806909a363e80417b8978e1a86376d7a2f27a915ef7af77d8dac3') { throw 'Native artifact provenance mismatch' }
+          $zip=Join-Path $env:RUNNER_TEMP 'anyspace-health-native.zip'
+          Invoke-WebRequest -UseBasicParsing -Uri "$uri/zip" -Headers $headers -OutFile $zip
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant() -ne '9f71b739ee8806909a363e80417b8978e1a86376d7a2f27a915ef7af77d8dac3') { throw 'Native artifact ZIP integrity mismatch' }
+          $dir=Join-Path $env:RUNNER_TEMP 'anyspace-health-native'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          $native=Join-Path $dir 'AnySpace_V.3-native-install.exe'
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $native).Hash.ToLowerInvariant() -ne '69027bc12ff8ef0897abe94408226e6c27af3844e4c51404f47052a0c26a674d') { throw 'Native installer integrity mismatch' }
+          Copy-Item -LiteralPath $native -Destination 'AnySpace_V.3-native-install.exe'
+          Write-Host 'Native Health installer SHA-256: 69027bc12ff8ef0897abe94408226e6c27af3844e4c51404f47052a0c26a674d'
+      - name: Compile combined V3 candidate
+        shell: powershell
+        working-directory: endpoint/windows
+        run: |
           $iscc=Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
           if (-not (Test-Path -LiteralPath $iscc)) { throw "Inno Setup 6 unavailable on runner." }
           & $iscc "AnySpaceV3.iss"
           if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed." }
           if (-not (Test-Path -LiteralPath "output/AnySpace_V.3-install.exe")) { throw "Candidate missing." }
-          Get-FileHash -Algorithm SHA256 "output/AnySpace_V.3-install.exe" | Format-List
+          $hash=(Get-FileHash -Algorithm SHA256 "output/AnySpace_V.3-install.exe").Hash.ToLowerInvariant()
+          "$hash  AnySpace_V.3-install.exe" | Set-Content -LiteralPath "output/AnySpace_V.3-install.exe.sha256" -Encoding ascii
+          Write-Host "Combined candidate SHA-256: $hash"
+          Write-Host "Combined candidate size: $((Get-Item -LiteralPath 'output/AnySpace_V.3-install.exe').Length)"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: AnySpace-V3-Windows-candidate
-          path: endpoint/windows/output/AnySpace_V.3-install.exe
+          path: |
+            endpoint/windows/output/AnySpace_V.3-install.exe
+            endpoint/windows/output/AnySpace_V.3-install.exe.sha256
           if-no-files-found: error
           retention-days: 7

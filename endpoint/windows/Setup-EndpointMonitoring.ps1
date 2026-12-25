@@ -49,13 +49,14 @@ $load.Add_Click({
     } catch { [void][Windows.Forms.MessageBox]::Show('Unable to verify enrollment code. Ask IT to issue a valid code.','AnySpace') }
 })
 $install.Add_Click({ if($drop.SelectedItem){$form.DialogResult='OK';$form.Close()} })
-if($form.ShowDialog() -ne 'OK'){ return }
+if($form.ShowDialog() -ne 'OK'){ $form.Dispose(); exit 2 }
 $property=[string]$drop.SelectedItem
 $enrollmentCode=$code.Text.Trim()
 $form.Dispose()
 # Create protected destination before copying anything; never write into a directory supplied by the user.
 $sec=New-Object Security.AccessControl.DirectorySecurity
 $sec.SetAccessRuleProtection($true,$false)
+$sec.SetOwner([Security.Principal.SecurityIdentifier]'S-1-5-32-544')
 foreach($sid in @('S-1-5-18','S-1-5-32-544')){
     $rule=New-Object Security.AccessControl.FileSystemAccessRule(
         ([Security.Principal.SecurityIdentifier]$sid),'FullControl','ContainerInherit,ObjectInherit','None','Allow')
@@ -63,6 +64,14 @@ foreach($sid in @('S-1-5-18','S-1-5-32-544')){
 }
 if(Test-Path -LiteralPath $root){throw 'Monitoring directory already exists.'}
 [void][IO.Directory]::CreateDirectory($root,$sec)
+$dir=Get-Item -LiteralPath $root -Force
+if(($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Unsafe monitoring directory.'}
+$acl=Get-Acl -LiteralPath $root
+$trusted=@('S-1-5-18','S-1-5-32-544')
+if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted -or -not $acl.AreAccessRulesProtected){throw 'Unsafe monitoring directory owner or ACL.'}
+foreach($access in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+    if($access.IdentityReference.Value -notin $trusted){throw 'Unexpected monitoring directory access.'}
+}
 try {
     foreach($name in @('Collect-EndpointInventory.ps1','Run-EndpointInventory.ps1','Uninstall-EndpointMonitoring.ps1')){
         $source=Join-Path $PSScriptRoot $name

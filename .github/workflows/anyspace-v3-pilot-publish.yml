@@ -1,0 +1,35 @@
+name: Publish approved V3 monitoring pilot
+on:
+  push:
+    branches: [feat/anyspace-v3]
+    paths: ['.github/workflows/anyspace-v3-pilot-publish.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: AnySpace-V3-Windows-candidate
+          run-id: 51715342195
+          github-token: ${{ github.token }}
+          path: pilot
+      - name: Verify exact candidate bytes
+        run: |
+          cd pilot
+          test "$(stat -c %s AnySpace_V.3-install.exe)" = "28196292"
+          echo "363ed3a0ca0c1ee4ef93bf4940f64e260359f33e86811ed0de4be2ff0ee019c1  AnySpace_V.3-install.exe" | sha256sum --check
+          mv AnySpace_V.3-install.exe AnySpace_V.3-Pilot-install.exe
+      - name: Publish separate pilot prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view anyspace-v3-monitoring-pilot --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Pilot release already exists; stop instead of overwriting."
+            exit 1
+          fi
+          gh release create anyspace-v3-monitoring-pilot pilot/AnySpace_V.3-Pilot-install.exe --repo "$GITHUB_REPOSITORY" --target 51b50c0a9dac8e36b3349b2efdaec4887e27fe16 --prerelease --title "AnySpace V.3 Monitoring Pilot (Windows)" --notes "One authorized IT test endpoint only. This is the Monitoring pilot, not the final V3 Health/Update release. Preserves the existing AnySpace remote desktop setup. Verify SHA-256 363ed3a0ca0c1ee4ef93bf4940f64e260359f33e86811ed0de4be2ff0ee019c1. The existing stable V2 release is unchanged."

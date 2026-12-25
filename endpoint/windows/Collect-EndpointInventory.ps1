@@ -45,6 +45,12 @@ $addresses = Read-Section 'network' {
 $av = Read-Section 'antivirus' {
     @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | ForEach-Object { [string]$_.displayName })
 }
+$localUsers = Read-Section 'local_users' {
+    $adminSids = @(Get-LocalGroupMember -SID ([Security.Principal.SecurityIdentifier]'S-1-5-32-544') | ForEach-Object { [string]$_.SID })
+    @(Get-LocalUser | ForEach-Object {
+        [ordered]@{name=[string]$_.Name; enabled=[bool]$_.Enabled; administrator=($adminSids -contains [string]$_.SID)}
+    } | Select-Object -First 500)
+}
 $updates = Read-Section 'patches' {
     $session = New-Object -ComObject Microsoft.Update.Session
     $searcher = $session.CreateUpdateSearcher()
@@ -62,7 +68,7 @@ $report = [ordered]@{
     os=$os; hardware=$computer; disks=if($null -eq $disk){$null}else{@($disk)}
     software=if($null -eq $software){$null}else{@($software)}
     defender=$defender; firewall=if($null -eq $firewall){$null}else{@($firewall)}
-    antivirus=if($null -eq $av){$null}else{@($av)}
+    antivirus=if($null -eq $av){$null}else{@($av)}; local_users=if($null -eq $localUsers){$null}else{@($localUsers)}
     patches=$updates; errors=@($errors)
 }
 $json=$report | ConvertTo-Json -Depth 8 -Compress

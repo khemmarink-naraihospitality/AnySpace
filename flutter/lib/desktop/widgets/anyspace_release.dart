@@ -116,6 +116,17 @@ Future<AnySpaceRelease> fetchAnySpaceRelease() async {
   }
 }
 
+/// Reject truncated, modified, or unexpected installer files.
+Future<void> verifyAnySpaceInstaller(File file, AnySpaceRelease release) async {
+  if (await file.length() != release.size) {
+    throw const FormatException('Incomplete installer download.');
+  }
+  final digest = await sha256.bind(file.openRead()).first;
+  if (digest.toString() != release.sha256Hex) {
+    throw const FormatException('Installer SHA-256 verification failed.');
+  }
+}
+
 /// Download to a fresh subdirectory of a folder chosen by the operator. The
 /// installer only receives its .exe name after length and hash verification.
 Future<File> downloadAnySpaceInstaller(
@@ -151,16 +162,14 @@ Future<File> downloadAnySpaceInstaller(
     if (received != release.size) {
       throw const FormatException('Incomplete installer download.');
     }
-    final digest = await sha256.bind(partial.openRead()).first;
-    if (digest.toString() != release.sha256Hex) {
-      throw const FormatException('Installer SHA-256 verification failed.');
-    }
+    await verifyAnySpaceInstaller(partial, release);
     return await partial.rename(p.join(dir.path, release.installer.pathSegments.last));
   } catch (_) {
-    // The directory was freshly created by this function. Never remove files
-    // outside it and never leave an unverified executable behind.
+    // Remove only our own incomplete file and the empty directory; retain
+    // any files another process might have placed there.
     try {
-      await dir.delete(recursive: true);
+      if (await partial.exists()) await partial.delete();
+      await dir.delete();
     } catch (_) {}
     rethrow;
   } finally {

@@ -12,10 +12,55 @@ $base = $ApiBaseUri.AbsoluteUri.TrimEnd('/')
 $root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'AnySpaceEndpoint'
 $taskName = 'AnySpace Endpoint Inventory'
 # Enrollment is local, visible, and opt-in; no credentials stored in the repository.
-if (Test-Path -LiteralPath $root) { throw 'Endpoint monitoring is already installed or the directory exists. Ask IT to check the existing installation.' }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Security
+$trusted=@('S-1-5-18','S-1-5-32-544')
+$monitorFiles=@('Collect-EndpointInventory.ps1','Run-EndpointInventory.ps1','Uninstall-EndpointMonitoring.ps1')
+function Assert-ProtectedDirectory {
+    $dir=Get-Item -LiteralPath $root -Force
+    if(($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Unsafe monitoring directory.'}
+    $acl=Get-Acl -LiteralPath $root
+    if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted -or -not $acl.AreAccessRulesProtected){throw 'Unsafe monitoring directory owner or ACL.'}
+    foreach($access in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+        if($access.IdentityReference.Value -notin $trusted){throw 'Unexpected monitoring directory access.'}
+    }
+}
+if (Test-Path -LiteralPath $root) {
+    Assert-ProtectedDirectory
+    $configPath=Join-Path $root 'config.json'
+    foreach($name in @('config.json')+$monitorFiles){
+        $item=Get-Item -LiteralPath (Join-Path $root $name) -Force
+        if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Unsafe installed file.'}
+    }
+    $cfg=Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+    if([string]$cfg.report_uri -ne "$base/report" -or -not $cfg.token_dpapi -or -not $cfg.device_id){throw 'Existing enrollment is invalid. Contact IT.'}
+    $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if(-not $task){throw 'Existing monitoring task is missing. Contact IT before upgrading.'}
+    $answer=[Windows.Forms.MessageBox]::Show("Keep the existing Property (" + [string]$cfg.property_name + ") and update monitoring files?",'AnySpace V.3','YesNo','Question')
+    if($answer -ne [Windows.Forms.DialogResult]::Yes){exit 2}
+    $backup=Join-Path $root ("backup-"+[guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($backup)
+    foreach($name in $monitorFiles){
+        Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $backup $name)
+    }
+    $wasRunning=$task.State -eq 'Running'
+    if($wasRunning){Stop-ScheduledTask -TaskName $taskName}
+    try{
+        foreach($name in $monitorFiles){
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $root $name) -Force
+        }
+        Start-ScheduledTask -TaskName $taskName
+        [void][Windows.Forms.MessageBox]::Show('Monitoring files updated. Existing enrollment was preserved. Check the first report in the console.','AnySpace')
+    }catch{
+        foreach($name in $monitorFiles){
+            Copy-Item -LiteralPath (Join-Path $backup $name) -Destination (Join-Path $root $name) -Force
+        }
+        if($wasRunning){Start-ScheduledTask -TaskName $taskName}
+        throw
+    }
+    return
+}
 $form = New-Object Windows.Forms.Form
 $form.Text = 'AnySpace V.3 - Endpoint monitoring'
 $form.Size = New-Object Drawing.Size(540,300)
@@ -64,16 +109,9 @@ foreach($sid in @('S-1-5-18','S-1-5-32-544')){
 }
 if(Test-Path -LiteralPath $root){throw 'Monitoring directory already exists.'}
 [void][IO.Directory]::CreateDirectory($root,$sec)
-$dir=Get-Item -LiteralPath $root -Force
-if(($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Unsafe monitoring directory.'}
-$acl=Get-Acl -LiteralPath $root
-$trusted=@('S-1-5-18','S-1-5-32-544')
-if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted -or -not $acl.AreAccessRulesProtected){throw 'Unsafe monitoring directory owner or ACL.'}
-foreach($access in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
-    if($access.IdentityReference.Value -notin $trusted){throw 'Unexpected monitoring directory access.'}
-}
+Assert-ProtectedDirectory
 try {
-    foreach($name in @('Collect-EndpointInventory.ps1','Run-EndpointInventory.ps1','Uninstall-EndpointMonitoring.ps1')){
+    foreach($name in $monitorFiles){
         $source=Join-Path $PSScriptRoot $name
         if(-not (Test-Path -LiteralPath $source -PathType Leaf)){throw "Missing setup file: $name"}
         Copy-Item -LiteralPath $source -Destination (Join-Path $root $name) -ErrorAction Stop

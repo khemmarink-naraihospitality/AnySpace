@@ -1,0 +1,49 @@
+name: Publish approved V3 native monitoring pilot
+on:
+  push:
+    branches: [feat/anyspace-v3-native-monitor]
+    paths: ['.github/workflows/anyspace-v3-native-pilot-publish.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/feat/anyspace-v3-native-monitor'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify pinned candidate provenance, ZIP and executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          artifact_id=17824771029
+          gh api "repos/$repo/actions/artifacts/$artifact_id" > meta.json
+          jq -e '.id == 17824771029 and .name == "AnySpace-V3-Native-Monitor-Windows-candidate" and .expired == false and .workflow_run.id == 51724236887 and .workflow_run.head_sha == "b0a356fc9b4628ecfd76d44df2bbe974dd23488d" and .digest == "sha256:06d1c421f4d48e347e9b2e2ec6ac4c1b0d468e4d916bf8a46f5623c21e2052ec"' meta.json
+          gh api "repos/$repo/actions/artifacts/$artifact_id/zip" > candidate.zip
+          echo "06d1c421f4d48e347e9b2e2ec6ac4c1b0d468e4d916bf8a46f5623c21e2052ec  candidate.zip" | sha256sum --check
+          mkdir pilot
+          # Extract only the intended compiled installer, not any other artifact content.
+          unzip -p candidate.zip AnySpace_V.3-install.exe > pilot/AnySpace_V.3-Native-Pilot-install.exe
+          cd pilot
+          test "$(stat -c %s AnySpace_V.3-Native-Pilot-install.exe)" = "75431403"
+          echo "22a4dfd9b8ff809bb7577bc49d9d9b6ab1d73dcca9cb61faf4388e45b63def81  AnySpace_V.3-Native-Pilot-install.exe" | sha256sum --check
+      - name: Publish new separate pilot prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view anyspace-v3-native-pilot --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Native pilot release already exists; stop instead of overwriting."
+            exit 1
+          fi
+          gh release create anyspace-v3-native-pilot pilot/AnySpace_V.3-Native-Pilot-install.exe --repo "$GITHUB_REPOSITORY" --target b0a356fc9b4628ecfd76d44df2bbe974dd23488d --prerelease --title "AnySpace V.3 Native Monitoring Pilot (Windows)" --notes "One authorized Lub d Samui IT test endpoint only. Includes compiled V3 Health and native monitoring enrollment; no PowerShell script execution or execution-policy change. CI passed offline checks; live property selection, enrollment, OneSpace reporting and Health UI require pilot verification. Stable V2 and earlier pilot are unchanged. Verify SHA-256 22a4dfd9b8ff809bb7577bc49d9d9b6ab1d73dcca9cb61faf4388e45b63def81 (75,431,403 bytes)."
+      - name: Verify whole public download without credentials
+        run: |
+          set -euo pipefail
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/anyspace-v3-native-pilot/AnySpace_V.3-Native-Pilot-install.exe"
+          curl --fail --location --retry 4 --retry-all-errors --silent --show-error "$url" -o verified-download.exe
+          test "$(stat -c %s verified-download.exe)" = "75431403"
+          echo "22a4dfd9b8ff809bb7577bc49d9d9b6ab1d73dcca9cb61faf4388e45b63def81  verified-download.exe" | sha256sum --check
+          printf 'Verified public direct download: %s\n' "$url"

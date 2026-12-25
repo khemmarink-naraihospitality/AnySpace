@@ -25,10 +25,27 @@ internal static class Agent
         new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator) ||
         WindowsIdentity.GetCurrent().User?.Value==SystemAccount.Value;
 
-    private static bool Trusted(IdentityReference id)=>id.Value==Admin.Value||id.Value==SystemAccount.Value;
-    private static void VerifyRoot()
+    private sealed class StateException(int status):Exception
     {
-        var info=new DirectoryInfo(Root);
+        internal int Status{get;}=status;
+    }
+    private enum InstallState { Fresh, Incomplete, Enrolled, RepairTask }
+    private static int Diagnostic(int status,Exception error)
+    {
+        // Numeric status and HRESULT only; no paths, account names, token or API details.
+        try { Console.Error.WriteLine($"AnySpace diagnostic {status}: HRESULT 0x{unchecked((uint)error.HResult):X8}"); } catch { }
+        return status;
+    }
+    private static FileAttributes? Attributes(string path)
+    {
+        try { return File.GetAttributes(path); }
+        catch(FileNotFoundException) { return null; }
+        catch(DirectoryNotFoundException) { return null; }
+    }
+    private static bool Trusted(IdentityReference id)=>id.Value==Admin.Value||id.Value==SystemAccount.Value;
+    private static void VerifyRoot(string? root=null)
+    {
+        var info=new DirectoryInfo(root??Root);
         if(!info.Exists || (info.Attributes&FileAttributes.ReparsePoint)!=0) throw new InvalidOperationException();
         var acl=info.GetAccessControl();
         if(!acl.AreAccessRulesProtected || !Trusted(acl.GetOwner(typeof(SecurityIdentifier)))) throw new InvalidOperationException();
@@ -45,17 +62,18 @@ internal static class Agent
             if(!Trusted(rule.IdentityReference)) throw new InvalidOperationException();
     }
 
-    private static void CreateRoot()
+    private static void CreateRoot(string? root=null)
     {
-        if(Directory.Exists(Root)||File.Exists(Root)) throw new InvalidOperationException();
+        root??=Root;
+        if(Attributes(root) is not null) throw new InvalidOperationException();
         var security=new DirectorySecurity();
         security.SetAccessRuleProtection(true,false);
         security.SetOwner(Admin);
         foreach(var sid in new[]{Admin,SystemAccount})
             security.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,
                 InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
-        new DirectoryInfo(Root).Create(security);
-        VerifyRoot();
+        new DirectoryInfo(root).Create(security);
+        VerifyRoot(root);
     }
 
     private static void ProtectFile(string path)
@@ -71,10 +89,12 @@ internal static class Agent
         CheckFile(path);
     }
 
-    private static Config LoadConfig()
+    private static Config LoadConfig(string? root=null)
     {
-        VerifyRoot(); CheckFile(ConfigPath);
-        var cfg=JsonSerializer.Deserialize<Config>(File.ReadAllText(ConfigPath)) ?? throw new InvalidOperationException();
+        root??=Root;
+        string path=Path.Combine(root,"config.json");
+        VerifyRoot(root); CheckFile(path);
+        var cfg=JsonSerializer.Deserialize<Config>(File.ReadAllText(path)) ?? throw new InvalidOperationException();
         if(!Guid.TryParse(cfg.device_id,out _) || string.IsNullOrWhiteSpace(cfg.property_name) ||
             cfg.report_uri!=ApiBase+"/report" || string.IsNullOrEmpty(cfg.token_dpapi)) throw new InvalidOperationException();
         return cfg;
@@ -137,10 +157,155 @@ internal static class Agent
         return service.GetFolder("\\");
     }
 
-    private static dynamic? GetTask(dynamic folder)
+    private static dynamic? GetTask(dynamic folder,string name=TaskName)
     {
-        try {return folder.GetTask(TaskName);}
-        catch(System.Runtime.InteropServices.COMException e) when(e.HResult==unchecked((int)0x80070002)){return null;}
+        try {return folder.GetTask(@"\"+name);}
+        // COM interop may map a missing task to FileNotFoundException, not COMException.
+        // Treat only the exact Windows file-not-found HRESULT as absent; access denied and all other errors remain failures.
+        catch(Exception e) when(e.HResult==unchecked((int)0x80070002))
+        {
+            try { Console.Error.WriteLine("Task lookup: missing 0x80070002 ("+(e is FileNotFoundException?"FileNotFoundException":"HRESULT")+")"); } catch { }
+            return null;
+        }
+    }
+
+    private static InstallState InspectState(string root,bool taskExists,bool taskExpected,out Config? config)
+    {
+        config=null;
+        FileAttributes? attrs;
+        try { attrs=Attributes(root); } catch(Exception e){Diagnostic(42,e);throw new StateException(42);}
+        if(attrs is null)
+        {
+            if(taskExists) throw new StateException(48);
+            return InstallState.Fresh;
+        }
+        if((attrs.Value&FileAttributes.Directory)==0 || (attrs.Value&FileAttributes.ReparsePoint)!=0) throw new StateException(42);
+        try { VerifyRoot(root); } catch(Exception e){Diagnostic(43,e);throw new StateException(43);}
+        var configPath=Path.Combine(root,"config.json");
+        FileAttributes? configAttrs;
+        try { configAttrs=Attributes(configPath); } catch(Exception e){Diagnostic(45,e);throw new StateException(45);}
+        if(configAttrs is null)
+        {
+            if(taskExists) throw new StateException(48);
+            // Recover only empty directories or known incomplete installer files. Never follow
+            // links, inspect file contents, delete artifacts, or quarantine anything unknown.
+            var allowed=new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "Collect-EndpointInventory.ps1","Run-EndpointInventory.ps1","Uninstall-EndpointMonitoring.ps1","AnySpaceEndpoint.exe"
+            };
+            try
+            {
+                foreach(var path in Directory.EnumerateFileSystemEntries(root))
+                {
+                    var attributes=File.GetAttributes(path);
+                    if(!allowed.Contains(Path.GetFileName(path)) || (attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
+                        throw new InvalidOperationException();
+                    CheckFile(path);
+                    if(!Trusted(new FileInfo(path).GetAccessControl().GetOwner(typeof(SecurityIdentifier))))
+                        throw new InvalidOperationException();
+                }
+            }
+            catch(Exception e){Diagnostic(49,e);throw new StateException(49);}
+            return InstallState.Incomplete;
+        }
+        try { config=LoadConfig(root); } catch(Exception e){Diagnostic(45,e);throw new StateException(45);}
+        try
+        {
+            var raw=DecodeToken(config);
+            try { if(raw.Length==0) throw new InvalidOperationException(); }
+            finally { CryptographicOperations.ZeroMemory(raw); }
+        }
+        catch(Exception e){Diagnostic(46,e);throw new StateException(46);}
+        if(taskExists && !taskExpected) throw new StateException(47);
+        return taskExists?InstallState.Enrolled:InstallState.RepairTask;
+    }
+
+    private static InstallState InspectCurrent(out dynamic folder,out dynamic? oldTask,out Config? config)
+    {
+        try { folder=Folder(); } catch(Exception e){Diagnostic(40,e);throw new StateException(40);}
+        try { oldTask=GetTask(folder); } catch(Exception e){Diagnostic(41,e);throw new StateException(41);}
+        bool expected;
+        try { expected=oldTask is not null && IsExpectedTask(oldTask); }
+        catch(Exception e){Diagnostic(47,e);throw new StateException(47);}
+        return InspectState(Root,oldTask is not null,expected,out config);
+    }
+
+    internal static int Preflight()
+    {
+        if(!IsElevated()||!Environment.Is64BitProcess) return 21;
+        try { _=InspectCurrent(out _,out _,out _);return 0; }
+        catch(StateException e){return e.Status;}
+        catch(Exception e){return Diagnostic(50,e);}
+    }
+
+    internal static int TestPreflight()
+    {
+        // Clean actual Windows scheduler/production path inspection; no installation.
+        int actual=Preflight();
+        if(actual!=0) return actual;
+        try
+        {
+            dynamic folder=Folder();
+            if(GetTask(folder,"AnySpace-Preflight-Fixture-"+Guid.NewGuid().ToString("N")) is not null) return 51;
+        }
+        catch(Exception e){return Diagnostic(41,e);}
+        var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"AnySpacePreflightTest-"+Guid.NewGuid().ToString("N"));
+        string backup=root+".incomplete";
+        void Expect(InstallState expected,bool task=false,bool taskExpected=false)
+        {
+            if(InspectState(root,task,taskExpected,out _)!=expected) throw new InvalidOperationException();
+        }
+        void ExpectFailure(int expected,bool task=false,bool taskExpected=false)
+        {
+            try { _=InspectState(root,task,taskExpected,out _); }
+            catch(StateException e) when(e.Status==expected){return;}
+            throw new InvalidOperationException();
+        }
+        try
+        {
+            Expect(InstallState.Fresh);
+            ExpectFailure(48,true,true);
+            Directory.CreateDirectory(root); // deliberately inherited/unprotected
+            ExpectFailure(43);
+            Directory.Delete(root); // only this newly-created isolated fixture
+            CreateRoot(root);
+            Expect(InstallState.Incomplete);
+            var known=Path.Combine(root,"Collect-EndpointInventory.ps1");
+            File.WriteAllText(known,"fixture only");ProtectFile(known);
+            Expect(InstallState.Incomplete);
+            ExpectFailure(48,true,true);
+            var unknown=Path.Combine(root,"unknown.txt");
+            File.WriteAllText(unknown,"fixture only");ProtectFile(unknown);
+            ExpectFailure(49); File.Delete(unknown);
+            Expect(InstallState.Incomplete);
+            // Quarantine operation on an intentionally incomplete test fixture: data retained.
+            Directory.Move(root,backup);
+            if(File.Exists(known) || !File.Exists(Path.Combine(backup,"Collect-EndpointInventory.ps1"))) return 51;
+            Expect(InstallState.Fresh);
+            CreateRoot(root);
+            var cfgPath=Path.Combine(root,"config.json");
+            File.WriteAllText(cfgPath,"invalid fixture");ProtectFile(cfgPath);
+            ExpectFailure(45);
+            File.Delete(cfgPath);
+            var bytes=Encoding.UTF8.GetBytes("offline-test-token");
+            try
+            {
+                var cfg=new Config(Guid.NewGuid().ToString(),"CI fixture",ApiBase+"/report",Convert.ToBase64String(ProtectedData.Protect(bytes,Entropy,DataProtectionScope.LocalMachine)));
+                File.WriteAllText(cfgPath,JsonSerializer.Serialize(cfg));ProtectFile(cfgPath);
+            }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+            Expect(InstallState.RepairTask);
+            ExpectFailure(47,true,false);
+            Expect(InstallState.Enrolled,true,true);
+            return 0;
+        }
+        catch(Exception e){return Diagnostic(51,e);}
+        finally
+        {
+            // Fixtures only; no paths supplied by external callers.
+            if(Directory.Exists(root)) Directory.Delete(root,true);
+            if(Directory.Exists(backup)) Directory.Delete(backup,true);
+        }
     }
 
     private static bool IsExpectedTask(dynamic task)
@@ -180,20 +345,27 @@ internal static class Agent
         {
             if(!IsElevated()||!Environment.Is64BitProcess) return 21;
             string source=Environment.ProcessPath??throw new InvalidOperationException();
-            dynamic folder=Folder();
-            dynamic? oldTask=GetTask(folder);
-            bool upgrade=Directory.Exists(Root);
+            var state=InspectCurrent(out dynamic folder,out dynamic? oldTask,out Config? existing);
+            if(state==InstallState.Incomplete)
+            {
+                if(MessageBox.Show("A previous incomplete monitoring installation was found. It has no enrollment configuration or scheduled task. Move the protected artifacts aside without deleting them and continue?","AnySpace V.3",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes) return 2;
+                // Re-check state after the user's consent and immediately before the move.
+                if(InspectCurrent(out folder,out oldTask,out _)!=InstallState.Incomplete) return 49;
+                stage=49;
+                Directory.Move(Root,Root+".incomplete-"+Guid.NewGuid().ToString("N"));
+                if(InspectCurrent(out folder,out oldTask,out _)!=InstallState.Fresh) return 49;
+                state=InstallState.Fresh;
+            }
+            bool upgrade=state is InstallState.Enrolled or InstallState.RepairTask;
             Config cfg;
             if(upgrade)
             {
-                cfg=LoadConfig();
-                var raw=DecodeToken(cfg); CryptographicOperations.ZeroMemory(raw);
-                if(oldTask is null || !IsExpectedTask(oldTask)) return 24;
-                if(MessageBox.Show("Keep existing Property ("+cfg.property_name+") and update monitoring?","AnySpace V.3",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes) return 2;
+                cfg=existing??throw new InvalidOperationException();
+                string action=state==InstallState.RepairTask?"repair the missing monitoring task":"update monitoring";
+                if(MessageBox.Show("Keep existing Property ("+cfg.property_name+") and "+action+"?","AnySpace V.3",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes) return 2;
             }
             else
             {
-                if(oldTask is not null||File.Exists(Root)) return 24;
                 stage=23;
                 using var form=new EnrollmentForm();
                 if(form.ShowDialog()!=DialogResult.OK) return 2;
@@ -213,9 +385,9 @@ internal static class Agent
             bool registrationAttempted=false;
             try
             {
-                if(upgrade)
+                if(upgrade && oldTask is not null)
                 {
-                    oldXml=(string)oldTask!.Xml;
+                    oldXml=(string)oldTask.Xml;
                     oldTask.Stop(0);
                 }
                 if(File.Exists(Exe))
@@ -226,7 +398,7 @@ internal static class Agent
                 }
                 File.Move(staged,Exe);
                 stage=28; registrationAttempted=true;
-                dynamic registered=Register(folder,!upgrade);
+                dynamic registered=Register(folder,oldTask is null);
                 registered.Run(null);
                 MessageBox.Show("Monitoring installed. Check the first successful report in the console before deploying to another endpoint.","AnySpace");
                 return 0;
@@ -234,7 +406,7 @@ internal static class Agent
             catch
             {
                 // Restore previous task and binary on upgrade whenever possible. No unrelated tasks or files are removed.
-                if(upgrade && oldXml is not null)
+                if(upgrade)
                 {
                     try
                     {
@@ -248,14 +420,15 @@ internal static class Agent
                             if(File.Exists(Exe)) File.Delete(Exe);
                             File.Move(backup,Exe);
                         }
-                        folder.RegisterTask(TaskName,oldXml,6,"SYSTEM",null,5,null);
+                        if(oldXml is not null) folder.RegisterTask(TaskName,oldXml,6,"SYSTEM",null,5,null);
                     }
                     catch { return 29; }
                 }
                 return upgrade?29:stage;
             }
         }
-        catch { return stage; }
+        catch(StateException e) { return e.Status; }
+        catch(Exception e) { return Diagnostic(stage,e); }
     }
 
     internal static int Report()

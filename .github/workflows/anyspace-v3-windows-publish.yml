@@ -1,0 +1,48 @@
+name: Publish approved AnySpace V3 Windows validation build
+on:
+  push:
+    branches: [feat/anyspace-v3-native-monitor]
+    paths: ['.github/workflows/anyspace-v3-windows-publish.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/feat/anyspace-v3-native-monitor'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify pinned revised candidate provenance, ZIP and executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          artifact_id=17825815429
+          gh api "repos/$repo/actions/artifacts/$artifact_id" > meta.json
+          jq -e '.id == 17825815429 and .name == "AnySpace-V3-Native-Monitor-Windows-candidate" and .expired == false and .workflow_run.id == 51726105801 and .workflow_run.head_sha == "fedfc4b29ac1750c642deb58e3e98bf8ec55a049" and .digest == "sha256:46a1c6b42a43b5c273815020731a4805c1e14f0922ac317d25bbb8277c82d4d5"' meta.json
+          gh api "repos/$repo/actions/artifacts/$artifact_id/zip" > candidate.zip
+          echo "46a1c6b42a43b5c273815020731a4805c1e14f0922ac317d25bbb8277c82d4d5  candidate.zip" | sha256sum --check
+          mkdir release
+          unzip -p candidate.zip AnySpace_V.3-install.exe > release/AnySpace_V.3-install.exe
+          cd release
+          test "$(stat -c %s AnySpace_V.3-install.exe)" = "75424034"
+          echo "7ba23c8c2f2d72830875aca5e573cba9aa06b46d131de4219c817a9126eb36d2  AnySpace_V.3-install.exe" | sha256sum --check
+      - name: Publish separate V3 validation prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view anyspace-v3.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "AnySpace V3.0.0 release already exists; stop instead of overwriting."
+            exit 1
+          fi
+          gh release create anyspace-v3.0.0 release/AnySpace_V.3-install.exe --repo "$GITHUB_REPOSITORY" --target fedfc4b29ac1750c642deb58e3e98bf8ec55a049 --prerelease --title "AnySpace V.3 (Windows)" --notes "IT-only validation on one authorized Lub d Samui test endpoint. Includes V3 Health UI and native monitoring; corrected clean-path Task Scheduler missing-task HRESULT mapping. Actual Windows scheduler, clean/partial protected state and offline inventory checks passed. Live enrollment, property, reporting and Health UI validation remain required before stable release. No auto-update enabled and no Windows policy changes. Earlier releases and stable V2 are unchanged. Verify SHA-256 7ba23c8c2f2d72830875aca5e573cba9aa06b46d131de4219c817a9126eb36d2 (75,424,034 bytes)."
+      - name: Verify entire anonymous public download
+        run: |
+          set -euo pipefail
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/anyspace-v3.0.0/AnySpace_V.3-install.exe"
+          curl --fail --location --retry 4 --retry-all-errors --silent --show-error "$url" -o verified-download.exe
+          test "$(stat -c %s verified-download.exe)" = "75424034"
+          echo "7ba23c8c2f2d72830875aca5e573cba9aa06b46d131de4219c817a9126eb36d2  verified-download.exe" | sha256sum --check
+          printf 'Verified public direct download: %s\n' "$url"

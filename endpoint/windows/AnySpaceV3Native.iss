@@ -37,6 +37,16 @@ begin
     27: Result := 'The device enrollment configuration could not be protected or saved.';
     28: Result := 'The monitoring scheduled task could not be registered or started.';
     29: Result := 'Updating the existing monitoring enrollment failed. Contact IT.';
+    40: Result := 'Windows Task Scheduler service connection failed. Ask IT to review Task Scheduler service and access.';
+    41: Result := 'Unable to determine whether the AnySpace monitoring task exists. Ask IT to review Task Scheduler access.';
+    42: Result := 'Monitoring directory is inaccessible, not a directory, or is a reparse point. No changes made.';
+    43: Result := 'Monitoring directory ownership or protected permissions are not approved. No changes made.';
+    45: Result := 'Existing enrollment configuration is invalid or inaccessible. No changes made.';
+    46: Result := 'Existing device credential could not be validated. No changes made.';
+    47: Result := 'Existing monitoring task does not match the approved enrollment task. No changes made.';
+    48: Result := 'A monitoring task exists but its enrollment configuration is missing. Ask IT to review. No changes made.';
+    49: Result := 'Incomplete monitoring artifacts cannot be safely moved aside. Ask IT to review. No changes made.';
+    50: Result := 'Monitoring preflight returned an unexpected error. Ask IT to review.';
   else
     Result := 'Native monitoring could not complete. Review Windows application-control policy and Windows event logs with IT.';
   end;

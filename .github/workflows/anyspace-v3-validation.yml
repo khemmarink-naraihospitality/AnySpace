@@ -36,3 +36,30 @@ jobs:
             }
             Write-Host 'Report envelope validated. No inventory has been transmitted.'
           } finally { Remove-Item -LiteralPath $output -Force -ErrorAction SilentlyContinue }
+  build-candidate:
+    needs: validate-windows
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Verify existing V2 installer and compile candidate
+        shell: powershell
+        working-directory: endpoint/windows
+        run: |
+          Invoke-WebRequest -UseBasicParsing -Uri "https://nhgspace.com/download/AnySpace_V.2-install.exe" -OutFile "AnySpace_V2-install.exe"
+          $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath "AnySpace_V2-install.exe").Hash.ToLowerInvariant()
+          if ($hash -ne '7231aa7fbd50eedd6792382d807c8d13c08f026c86ca09382cb10d410804e0f7') { throw "Existing V2 installer hash changed. Stop for review." }
+          $iscc=Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path -LiteralPath $iscc)) { throw "Inno Setup 6 unavailable on runner." }
+          & $iscc "AnySpaceV3.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Setup compilation failed." }
+          if (-not (Test-Path -LiteralPath "output/AnySpace_V.3-install.exe")) { throw "Candidate missing." }
+          Get-FileHash -Algorithm SHA256 "output/AnySpace_V.3-install.exe" | Format-List
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: AnySpace-V3-Windows-candidate
+          path: endpoint/windows/output/AnySpace_V.3-install.exe
+          if-no-files-found: error
+          retention-days: 7

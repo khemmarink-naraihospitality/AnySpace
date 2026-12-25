@@ -7,7 +7,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'anyspace_release.dart';
 
 class AnySpaceHealth extends StatefulWidget {
-  const AnySpaceHealth({super.key});
+  final bool allowUpdate;
+  const AnySpaceHealth({super.key, required this.allowUpdate});
 
   @override
   State<AnySpaceHealth> createState() => _AnySpaceHealthState();
@@ -21,6 +22,7 @@ class _AnySpaceHealthState extends State<AnySpaceHealth> {
   double? _progress;
 
   bool get _canUpdate =>
+      widget.allowUpdate &&
       Platform.isWindows &&
       _latest != null &&
       compareAnySpaceVersions(_latest!.version, anySpaceProductVersion) > 0;
@@ -171,7 +173,7 @@ class _AnySpaceHealthState extends State<AnySpaceHealth> {
                   Text('AnySpace version',
                       style: Theme.of(context).textTheme.titleMedium),
                   const SizedBox(height: 12),
-                  const Text('Installed product release: V.$anySpaceProductVersion'),
+                  const Text('Current client release: V.$anySpaceProductVersion'),
                   Text(
                     'Latest approved Windows release: '
                     '${_latest == null ? 'Not checked' : 'V.${_latest!.version}'}',
@@ -212,7 +214,7 @@ class _AnySpaceHealthState extends State<AnySpaceHealth> {
                         icon: const Icon(Icons.download),
                         label: const Text('Update'),
                       ),
-                      TextButton(
+                      if (widget.allowUpdate) TextButton(
                         onPressed: _busy ? null : _openOfficialPage,
                         child: const Text('NHGspace download page'),
                       ),

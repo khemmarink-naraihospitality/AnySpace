@@ -157,12 +157,16 @@ internal static class Agent
         return service.GetFolder("\\");
     }
 
-    private static dynamic? GetTask(dynamic folder)
+    private static dynamic? GetTask(dynamic folder,string name=TaskName)
     {
-        try {return folder.GetTask(@"\"+TaskName);}
+        try {return folder.GetTask(@"\"+name);}
         // COM interop may map a missing task to FileNotFoundException, not COMException.
         // Treat only the exact Windows file-not-found HRESULT as absent; access denied and all other errors remain failures.
-        catch(Exception e) when(e.HResult==unchecked((int)0x80070002)){return null;}
+        catch(Exception e) when(e.HResult==unchecked((int)0x80070002))
+        {
+            try { Console.Error.WriteLine("Task lookup: missing 0x80070002 ("+(e is FileNotFoundException?"FileNotFoundException":"HRESULT")+")"); } catch { }
+            return null;
+        }
     }
 
     private static InstallState InspectState(string root,bool taskExists,bool taskExpected,out Config? config)
@@ -239,6 +243,12 @@ internal static class Agent
         // Clean actual Windows scheduler/production path inspection; no installation.
         int actual=Preflight();
         if(actual!=0) return actual;
+        try
+        {
+            dynamic folder=Folder();
+            if(GetTask(folder,"AnySpace-Preflight-Fixture-"+Guid.NewGuid().ToString("N")) is not null) return 51;
+        }
+        catch(Exception e){return Diagnostic(41,e);}
         var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"AnySpacePreflightTest-"+Guid.NewGuid().ToString("N"));
         string backup=root+".incomplete";
         void Expect(InstallState expected,bool task=false,bool taskExpected=false)

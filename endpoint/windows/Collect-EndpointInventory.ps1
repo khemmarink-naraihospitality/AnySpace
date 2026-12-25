@@ -37,6 +37,11 @@ $defender = Read-Section 'defender' {
 $firewall = Read-Section 'firewall' {
     @(Get-NetFirewallProfile | ForEach-Object { [ordered]@{name=[string]$_.Name; enabled=[string]$_.Enabled} })
 }
+$addresses = Read-Section 'network' {
+    @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
+        $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -notlike '169.254.*' -and $_.AddressState -eq 'Preferred'
+    } | Sort-Object InterfaceIndex, IPAddress | ForEach-Object { [string]$_.IPAddress } | Select-Object -Unique -First 32)
+}
 $av = Read-Section 'antivirus' {
     @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | ForEach-Object { [string]$_.displayName })
 }
@@ -53,7 +58,7 @@ $updates = Read-Section 'patches' {
 }
 $report = [ordered]@{
     schema_version=1; device_id=$DeviceId; collected_at=[DateTime]::UtcNow.ToString('o')
-    hostname=[Environment]::MachineName
+    hostname=[Environment]::MachineName; ip_addresses=if($null -eq $addresses){$null}else{@($addresses)}
     os=$os; hardware=$computer; disks=if($null -eq $disk){$null}else{@($disk)}
     software=if($null -eq $software){$null}else{@($software)}
     defender=$defender; firewall=if($null -eq $firewall){$null}else{@($firewall)}

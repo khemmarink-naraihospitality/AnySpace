@@ -53,7 +53,7 @@ func post(_ path:String,_ token:String,_ body:[String:Any]?=nil) throws -> [Stri
         response=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any]
     }
     task.resume()
-    if sem.wait(timeout:.now()+36)==.timedOut {task.cancel();throw Failure.network}
+    if sem.wait(timeout:.now()+36) == .timedOut {task.cancel();throw Failure.network}
     guard let result=response else {throw Failure.network}
     return result
 }
@@ -67,8 +67,8 @@ func read(_ executable:String,_ arguments:[String],timeout:Double=12) -> String?
     let readDone=DispatchSemaphore(value:0)
     var buffer=Data()
     DispatchQueue.global().async {buffer=pipe.fileHandleForReading.readDataToEndOfFile();readDone.signal()}
-    if sem.wait(timeout:.now()+timeout)==.timedOut {p.terminate();return nil}
-    if readDone.wait(timeout:.now()+2)==.timedOut || p.terminationStatus != 0 || buffer.count>2_000_000{return nil}
+    if sem.wait(timeout:.now()+timeout) == .timedOut {p.terminate();return nil}
+    if readDone.wait(timeout:.now()+2) == .timedOut || p.terminationStatus != 0 || buffer.count>2_000_000{return nil}
     return String(data:buffer,encoding:.utf8)?.trimmingCharacters(in:.whitespacesAndNewlines)
 }
 let null=NSNull()
@@ -143,7 +143,7 @@ func inventory(_ id:String,scanUpdates:Bool)->[String:Any] {
         "gatekeeper_enabled":tri(read("/usr/sbin/spctl",["--status"]),"assessments enabled","assessments disabled"),
         "filevault_enabled":tri(read("/usr/bin/fdesetup",["status"]),"FileVault is On","FileVault is Off"),
         "sip_enabled":tri(read("/usr/bin/csrutil",["status"]),"status: enabled","status: disabled"),
-        "xprotect_version":versionAt("/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Info.plist") as Any? ?? versionAt("/System/Library/CoreServices/XProtect.bundle/Contents/Info.plist") as Any? ?? null
+        "xprotect_version":(versionAt("/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Info.plist") ?? versionAt("/System/Library/CoreServices/XProtect.bundle/Contents/Info.plist")).map { $0 as Any } ?? null
     ]
     return ["schema_version":1,"platform":"macos","device_id":id,"collected_at":ISO8601DateFormatter().string(from:Date()),"hostname":ProcessInfo.processInfo.hostName,"ip_addresses":ips,"os":os,"hardware":hardware,"disks":disks,"software":software,"defender":null,"firewall":firewall,"antivirus":null,"local_users":null,"patches":patches,"mac_security":security,"errors":Array(Set(errors))] as [String:Any]
 }
@@ -155,7 +155,7 @@ func enroll() throws -> Int32 {
     alert.informativeText="IT-authorized property enrollment. Reports device, software, storage, IP, update and observable security status while AnySpace is open. No remote commands or policy changes."
     let code=NSSecureTextField(frame:NSRect(x:0,y:0,width:300,height:24));alert.accessoryView=code
     alert.addButton(withTitle:"Load properties");alert.addButton(withTitle:"Cancel")
-    guard alert.runModal()==.alertFirstButtonReturn else{return 2}
+    guard alert.runModal() == .alertFirstButtonReturn else{return 2}
     let token=code.stringValue.trimmingCharacters(in:.whitespacesAndNewlines);code.stringValue=""
     guard !token.isEmpty,token.count<=512 else{return 4}
     let response=try post("/enrollment-options",token)
@@ -163,7 +163,7 @@ func enroll() throws -> Int32 {
     let picker=NSPopUpButton(frame:NSRect(x:0,y:0,width:300,height:26));picker.addItems(withTitles:properties)
     let choose=NSAlert();choose.messageText="Choose property";choose.informativeText="Select the property authorized for this Mac.";choose.accessoryView=picker
     choose.addButton(withTitle:"Enroll");choose.addButton(withTitle:"Cancel")
-    guard choose.runModal()==.alertFirstButtonReturn,let property=picker.titleOfSelectedItem else{return 2}
+    guard choose.runModal() == .alertFirstButtonReturn,let property=picker.titleOfSelectedItem else{return 2}
     let enrolled=try post("/enroll",token,["property_name":property])
     guard let id=enrolled["device_id"] as? String,UUID(uuidString:id) != nil,let returned=enrolled["property_name"] as? String,returned==property,let credential=enrolled["token"] as? String,!credential.isEmpty else{throw Failure.network}
     try save(Enrollment(device_id:id,property_name:returned,token:credential,enabled:true))

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'anyspace_release.dart';
+import 'mac_anyspace_monitor.dart';
 
 class AnySpaceHealth extends StatefulWidget {
   final bool allowUpdate;
@@ -19,11 +20,33 @@ class _AnySpaceHealthState extends State<AnySpaceHealth> {
   String _message = 'Check NHGspace for the latest approved AnySpace release.';
   File? _downloaded;
   bool _busy = false;
+  bool _monitorBusy = false;
+  String _monitorState = 'Not checked';
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isMacOS) _monitorRefresh();
+  }
+  Future<void> _monitorRefresh() async {
+    final state = await MacAnySpaceMonitor.instance.state();
+    if (mounted) setState(() => _monitorState = state);
+  }
+  Future<void> _monitorAction(String action) async {
+    setState(() => _monitorBusy = true);
+    try {
+      final monitor = MacAnySpaceMonitor.instance;
+      if (action == 'enroll') await monitor.enroll();
+      if (action == 'pause') await monitor.pause();
+      if (action == 'resume') await monitor.resume();
+      if (action == 'report') await monitor.report();
+      await _monitorRefresh();
+    } finally { if (mounted) setState(() => _monitorBusy = false); }
+  }
   double? _progress;
 
   bool get _canUpdate =>
       widget.allowUpdate &&
-      Platform.isWindows &&
+      (Platform.isWindows || Platform.isMacOS) &&
       _latest != null &&
       compareAnySpaceVersions(_latest!.version, anySpaceProductVersion) > 0;
 
@@ -164,6 +187,7 @@ class _AnySpaceHealthState extends State<AnySpaceHealth> {
         children: [
           Text('Health', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 16),
+          if (Platform.isMacOS) Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Endpoint monitoring', style: Theme.of(context).textTheme.titleMedium), Text(_monitorState), const Text('Reports while AnySpace is running after IT enrollment; no privileged service or automatic installation.'), Wrap(spacing: 8, children: [if (widget.allowUpdate) OutlinedButton(onPressed: _monitorBusy ? null : () => _monitorAction('enroll'), child: const Text('Enroll / choose property')), OutlinedButton(onPressed: _monitorBusy ? null : () => _monitorAction('pause'), child: const Text('Pause reporting')), if (widget.allowUpdate) OutlinedButton(onPressed: _monitorBusy ? null : () => _monitorAction('resume'), child: const Text('Resume reporting')), OutlinedButton(onPressed: _monitorBusy ? null : () => _monitorAction('report'), child: const Text('Report now')), OutlinedButton(onPressed: _monitorBusy ? null : _monitorRefresh, child: const Text('Refresh status'))])]))),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(18),
@@ -175,7 +199,7 @@ class _AnySpaceHealthState extends State<AnySpaceHealth> {
                   const SizedBox(height: 12),
                   const Text('Current client release: V.$anySpaceProductVersion'),
                   Text(
-                    'Latest approved Windows release: '
+                    'Latest approved platform release: '
                     '${_latest == null ? 'Not checked' : 'V.${_latest!.version}'}',
                   ),
                   const SizedBox(height: 12),

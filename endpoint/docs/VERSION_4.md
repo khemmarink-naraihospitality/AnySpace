@@ -21,7 +21,7 @@ name is refused. A new order therefore needs a new version of these programs on 
 |---|---|---|
 | `update_windows` | Microsoft's update service. New versions of Windows and drivers are left out. Never restarts. | |
 | `update_macos` | | `softwareupdate`: what needs no restart. macOS itself restarts the Mac and may need its user's password, so a window on the screen asks them to install it. |
-| `update_chrome` | Google's own updater, as Chrome's About page | the same; where a Mac has no updater for all its users, Google's installer, after checking that Google signed it |
+| `update_chrome` | Google's own updater, as Chrome's About page | the same; where a Mac has no updater for all its users, the one inside Chrome is set up first, as Google's own installer does |
 | `restart`, `shutdown` | `shutdown.exe`, with a notice 1, 5 or 10 minutes before | `/sbin/shutdown`, with the same notice |
 
 An order is handed over once and never again, whatever became of it.

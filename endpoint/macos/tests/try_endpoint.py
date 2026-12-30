@@ -214,8 +214,9 @@ def updates_part():
     enroll()
     now = version()
     print("       Chrome here:", now)
+    had = os.path.exists("/Library/Google/GoogleSoftwareUpdate/GoogleSoftwareUpdate.bundle")
     x = order("update_chrome", seconds=600)
-    check("Chrome as it is here", x["status"] == "done", version())
+    check(f"Chrome as it is here, {'with' if had else 'without'} an updater for everybody", x["status"] == "done", version())
     newest = version()
     for times in (1, 2):
         for key in ("CFBundleShortVersionString", "KSVersion"):

@@ -64,58 +64,65 @@ enum Commands {
         finish(failed.isEmpty || installed > 0, message.joined(separator: " "))
     }
 
-    // --- Chrome: Google's own updater, the one behind its About page. Where this Mac has none for everybody, Google's own installer ---
+    // --- Chrome: Google's own updater, the one behind its About page. It looks, downloads, checks the signature and installs; an open Chrome goes on ---
 
     private static let chrome = "/Applications/Google Chrome.app"
-    private static let updater = "/Library/Google/GoogleSoftwareUpdate/GoogleSoftwareUpdate.bundle/Contents/Helpers/ksadmin"
-    private static let installer = "https://dl.google.com/chrome/mac/universal/stable/gcem/GoogleChrome.pkg"
-    private static let google = "EQHXZ8M8AV" // Google LLC, as Apple writes it into the signature of what Google makes
+    /// The updater's command, where Google's own installer looks for it. It is a link there.
+    private static var ksadmin: String {
+        URL(fileURLWithPath: "/Library/Google/GoogleSoftwareUpdate/GoogleSoftwareUpdate.bundle/Contents/MacOS/ksadmin").resolvingSymlinksInPath().path
+    }
 
     private static func chromeVersion() -> String? { NSDictionary(contentsOfFile: chrome + "/Contents/Info.plist").map(Inventory.appVersion) }
 
     private static func updateChrome() {
         guard let before = chromeVersion() else { return finish(false, "Google Chrome is not in this Mac's Applications folder.") }
-        func ended(_ otherwise: () -> Void) {
-            guard let after = chromeVersion(), after != before else { return otherwise() }
+        tell("Asking Google for the newest version.")
+        guard updaterHasChrome() || (setUpdaterUp() && updaterHasChrome()) else {
+            return finish(false, "Google's updater could not be set up on this Mac. Install the newest Chrome on it by hand once.")
+        }
+        let answer = Tool.run(ksadmin, ["--system-store", "--install", "--productid", "com.google.Chrome", "--user-initiated"], 1800)
+        if let after = chromeVersion(), after != before {
             let open = Tool.run("/usr/bin/pgrep", ["-x", "Google Chrome"], 20)?.code == 0
             report()
             finish(true, "Chrome \(after) installed, it was \(before)." + (open ? " Whoever has it open gets it the next time Chrome is opened." : ""))
+        } else if answer?.code == 0 {
+            finish(true, "Chrome \(before) is the newest version.")
+        } else {
+            finish(false, "Google's updater answered with an error" + (answer.map { " (code \($0.code))." } ?? "."))
         }
-        tell("Asking Google for the newest version.")
-        if updaterIsGoogles(), Tool.run(updater, ["--system-store", "--print-tickets"], 60)?.text.contains("path=\(chrome)>") == true {
-            let answer = Tool.run(updater, ["--system-store", "--install", "--productid", "com.google.Chrome", "--user-initiated"], 1800)
-            return ended { finish(answer?.code == 0, answer?.code == 0 ? "Chrome \(before) is the newest version." : "Google's updater answered with an error\(answer.map { " (code \($0.code))" } ?? "").") }
-        }
-        if let newest = newestChrome(), before.compare(anyspace: newest) != .orderedAscending { return finish(true, "Chrome \(before) is the newest version.") }
-        // In a folder of root's alone, so that what was checked is what is installed.
-        let folder = Place.folder + "/chrome", file = folder + "/GoogleChrome.pkg"
+    }
+
+    /// Whether the updater looks after this Chrome for everybody on this Mac.
+    private static func updaterHasChrome() -> Bool {
+        isRootsAlone(ksadmin) && isGoogles(ksadmin) && Tool.run(ksadmin, ["--system-store", "--print-tickets"], 60)?.text.contains("path=\(chrome)>") == true
+    }
+
+    /// Chrome put there by hand keeps itself up to date only for the person who did. This does what Google's own
+    /// installer does at its end: the updater that is inside Chrome, set up for everybody, and Chrome entered in it.
+    private static func setUpdaterUp() -> Bool {
+        // Other programs may change what is in Applications, so what is checked and run is a copy only root can touch.
+        let folder = Place.folder + "/updater", copy = folder + "/GoogleUpdater.app", info = chrome + "/Contents/Info.plist"
         try? FileManager.default.removeItem(atPath: folder)
-        guard mkdir(folder, 0o700) == 0 else { return finish(false, "The new version could not be fetched.") }
+        guard mkdir(folder, 0o700) == 0, let version = NSDictionary(contentsOfFile: info)?["KSVersion"] as? String else { return false }
         defer { try? FileManager.default.removeItem(atPath: folder) }
-        tell("Fetching the new version from Google.")
-        guard Tool.run("/usr/bin/curl", ["--silent", "--fail", "--proto", "=https", "--max-time", "3000", "--output", file, installer], 3060, silent: true)?.code == 0 else {
-            return finish(false, "The new version could not be fetched from Google.")
-        }
-        guard let signature = Tool.run("/usr/sbin/pkgutil", ["--check-signature", file], 300), signature.code == 0,
-              signature.text.contains("1. Developer ID Installer: Google LLC (\(google))") else { return finish(false, "What came was not signed by Google, so it was not installed.") }
-        tell("Installing it.")
-        let answer = Tool.run("/usr/sbin/installer", ["-pkg", file, "-target", "/"], 1800)
-        ended { finish(answer?.code == 0, answer?.code == 0 ? "Chrome \(before) is the newest version." : "macOS could not install the new version.") }
+        return Tool.run("/bin/cp", ["-R", chrome + "/Contents/Frameworks/Google Chrome Framework.framework/Helpers/GoogleUpdater.app", copy], 120, silent: true)?.code == 0
+            && isGoogles(copy)
+            && Tool.run(copy + "/Contents/MacOS/GoogleUpdater", ["--install", "--system"], 600, silent: true)?.code == 0
+            && isRootsAlone(ksadmin) && isGoogles(ksadmin)
+            && Tool.run(ksadmin, ["--register", "--system-store", "--productid", "com.google.Chrome", "--version", version, "--xcpath", chrome,
+                                  "--tag-path", info, "--tag-key", "KSChannelID", "--version-path", info, "--version-key", "KSVersion"], 120, silent: true)?.code == 0
     }
 
-    /// It is run as root, so nobody but root may be able to change it, and it must be Google's.
-    private static func updaterIsGoogles() -> Bool {
+    /// What is run as root must not be a file somebody else can change.
+    private static func isRootsAlone(_ path: String) -> Bool {
         var info = stat()
-        guard lstat(updater, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == 0, info.st_mode & 0o022 == 0 else { return false }
-        return Tool.run("/usr/bin/codesign", ["--verify", "--strict", "-R", "=anchor apple generic and certificate leaf[subject.OU] = \"\(google)\"", updater], 60)?.code == 0
+        return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && info.st_uid == 0 && info.st_mode & 0o022 == 0
     }
 
-    /// The version Google gives to everybody now, by its public list; nil when that cannot be read.
-    private static func newestChrome() -> String? {
-        let list = "https://versionhistory.googleapis.com/v1/chrome/platforms/mac/channels/stable/versions/all/releases?filter=endtime%3Dnone"
-        guard let text = Tool.run("/usr/bin/curl", ["--silent", "--fail", "--proto", "=https", "--max-time", "30", list], 40)?.text,
-              let answer = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any], let releases = answer["releases"] as? [[String: Any]] else { return nil }
-        return releases.filter { ($0["fraction"] as? Double ?? 0) >= 0.5 }.compactMap { $0["version"] as? String }.max { $0.compare(anyspace: $1) == .orderedAscending }
+    /// Signed by Google: the test its own installer makes. EQHXZ8M8AV is Google LLC in Apple's certificates.
+    private static func isGoogles(_ path: String) -> Bool {
+        let google = "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = EQHXZ8M8AV"
+        return Tool.run("/usr/bin/codesign", ["--verify", "--deep", "--strict=symlinks", "--test-requirement", google, path], 120, silent: true)?.code == 0
     }
 
     // --- Restart and shut down: macOS's own command, with a notice to whoever is using it ---

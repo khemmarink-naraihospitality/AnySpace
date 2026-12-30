@@ -40,9 +40,11 @@ jobs:
         shell: powershell
         working-directory: endpoint/windows
         run: |
-          function Has($file,$text) { $s=[Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes("$pwd/$file")); $t=[Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes("$pwd/$file"),1,(Get-Item $file).Length-2); $s.Contains($text) -or $t.Contains($text) }
-          if (-not (Has 'AnySpaceEndpoint.exe' 'https://one.nhgspace.com/api/anyspace') -or (Has 'AnySpaceEndpoint.exe' '127.0.0.1:8099')) { throw 'Wrong address in the program to release.' }
-          if (-not (Has 'test-new.exe' '127.0.0.1:8099')) { throw 'Wrong address in the test program.' }
+          # The program inside the single file is not compressed: its text is there as it is, two bytes a letter.
+          function Has($bytes,$text) { $l=[Text.Encoding]::GetEncoding(28591); $l.GetString($bytes).IndexOf($l.GetString([Text.Encoding]::Unicode.GetBytes($text)),[StringComparison]::Ordinal) -ge 0 }
+          $real=[IO.File]::ReadAllBytes("$pwd/AnySpaceEndpoint.exe"); $test=[IO.File]::ReadAllBytes("$pwd/test-new.exe")
+          if (-not (Has $real 'https://one.nhgspace.com/api/anyspace') -or (Has $real '127.0.0.1:8099')) { throw 'Wrong address in the program to release.' }
+          if (-not (Has $test '127.0.0.1:8099')) { throw 'Wrong address in the test program.' }
           foreach ($mode in '--preflight','--test-setup-preflight','--test-inventory') { $p=Start-Process ./AnySpaceEndpoint.exe $mode -PassThru -Wait; if ($p.ExitCode -ne 0) { throw "$mode ended with $($p.ExitCode)" } }
           (Get-Item AnySpaceEndpoint.exe).VersionInfo | Format-List FileVersion,ProductName
       - name: Fetch the verified V3 remote desktop client
@@ -62,9 +64,9 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $iscc=Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          foreach ($x in @(@('AnySpace_V.3.1-install','AnySpaceEndpoint.exe'),@('test-install','test-new.exe'))) {
+          foreach ($x in @(@('AnySpace_V.3.1-install','AnySpaceEndpoint.exe','lzma2'),@('test-install','test-new.exe','zip/1'))) {
             $sha=(Get-FileHash $x[1]).Hash.ToLowerInvariant()
-            & $iscc /Q "/DName=$($x[0])" "/DMonitor=$($x[1])" "/DMonitorSha=$sha" AnySpaceV31.iss
+            & $iscc /Q "/DName=$($x[0])" "/DMonitor=$($x[1])" "/DMonitorSha=$sha" "/DPack=$($x[2])" AnySpaceV31.iss
             if ($LASTEXITCODE -ne 0) { throw 'Compiling the installer failed.' }
           }
           $f=Get-Item output/AnySpace_V.3.1-install.exe; $h=(Get-FileHash $f).Hash.ToLowerInvariant(); "$h  $($f.Name)" | Set-Content "output/$($f.Name).sha256" -Encoding ascii; Write-Host "$h $($f.Length) bytes"

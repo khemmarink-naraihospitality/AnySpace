@@ -3,6 +3,7 @@
 param([string]$Part,[string]$New,[string]$Old,[string]$Installer,[string]$Out)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing
+Add-Type -Namespace Win -Name Api -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $heard=Join-Path $Out 'heard.jsonl'; $orderFile=Join-Path $Out 'order.json'
 $root=Join-Path $env:ProgramData 'AnySpaceEndpoint'; $exe=Join-Path $root 'AnySpaceEndpoint.exe'
@@ -21,11 +22,16 @@ function Window([string]$title,[int]$seconds=90) {
 }
 function Press($window,[string]$button) {
   for($i=0;$i -lt 60;$i++) {
-    $b=$window.FindAll($down,(Is $auto::ControlTypeProperty ([Windows.Automation.ControlType]::Button))) | Where-Object { $_.Current.Name -like $button } | Select-Object -First 1
-    if($b -and $b.Current.IsEnabled) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return }
+    # The buttons of Windows' own message boxes come as plain windows of class Button, with no way to invoke them: those are clicked.
+    $b=$window.FindAll($down,[Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like $button -and ($_.Current.ClassName -eq 'Button' -or $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button) } | Select-Object -First 1
+    if($b -and $b.Current.IsEnabled) {
+      $way=$null
+      if($b.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$way)) { $way.Invoke() } else { [Win.Api]::PostMessage([IntPtr]$b.Current.NativeWindowHandle,0xF5,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null }
+      return
+    }
     Start-Sleep -Milliseconds 500
   }
-  Picture 'no-button'; throw "No button '$button' to press"
+  Picture 'no-button'; Write-Host "       in it: $(($window.FindAll($down,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.ClassName+'='+$_.Current.Name }) -join '; ')"; throw "No button '$button' to press"
 }
 function Words($window) { ($window.FindAll($down,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' ' }
 function Heard([string]$path) { if(Test-Path $heard){ Get-Content $heard | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.path -eq $path } } }
@@ -35,7 +41,7 @@ function Enroll([string]$program,[string]$name) {
   $edit=$w.FindFirst($down,(Is $auto::ControlTypeProperty ([Windows.Automation.ControlType]::Edit))); $edit.SetFocus(); Start-Sleep -Milliseconds 300
   [Windows.Forms.SendKeys]::SendWait('C'*43); Press $w 'Load properties'; Start-Sleep 2; Picture "$name-form"
   $said=Words $w; Press $w 'Enroll*install monitoring'
-  $m=Window 'AnySpace'; Picture "$name-done"; Press $m 'OK'; $p.WaitForExit(30000) | Out-Null
+  $m=Window 'AnySpace'; Picture "$name-done"; Press $m '*OK'; $p.WaitForExit(30000) | Out-Null
   Check "$name`: enrolled through its own window" ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
   return $said
 }
@@ -72,15 +78,15 @@ try {
     # A computer with both parts already: the installer must go straight to its one question.
     New-Item -Force 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AnySpace' | Out-Null
     $p=Start-Process $Installer '/SILENT' -PassThru; $null=$p.Handle
-    $q=Window 'AnySpace V.3'; Picture 'upgrade-question'; $said=Words $q; Press $q 'Yes'
-    $m=Window 'AnySpace'; Press $m 'OK'; $p.WaitForExit(60000) | Out-Null
+    $q=Window 'AnySpace V.3'; Picture 'upgrade-question'; $said=Words $q; Press $q '*Yes'
+    $m=Window 'AnySpace'; Press $m '*OK'; $p.WaitForExit(60000) | Out-Null
     Check 'upgrade: the installer ends well after one question' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
     Check 'upgrade: it says what IT will be able to do' ($said -match 'restart or shut down this computer') $said
     Check 'upgrade: same hotel, same computer, same key' ([IO.File]::ReadAllText((Join-Path $root 'config.json')) -eq $before)
     Installed 'upgrade'; Idle
     $r=Order 'nonsense' $null; Check 'upgrade: takes orders' ($r.status -eq 'failed' -and $r.message -match 'does not know') $r.message
     # Once more over itself, as the next version will be.
-    $p=Start-Process $New '--setup' -PassThru; $null=$p.Handle; Press (Window 'AnySpace V.3') 'Yes'; Press (Window 'AnySpace') 'OK'; $p.WaitForExit(30000)|Out-Null; Check 'again over itself' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"; Installed 'again'
+    $p=Start-Process $New '--setup' -PassThru; $null=$p.Handle; Press (Window 'AnySpace V.3') '*Yes'; Press (Window 'AnySpace') '*OK'; $p.WaitForExit(30000)|Out-Null; Check 'again over itself' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"; Installed 'again'
   } else {
     $said=Enroll $New 'fresh'
     Check 'the window says what IT can do from outside' ($said -match 'restart or shut down this computer' -and $said -notmatch 'Does not execute')

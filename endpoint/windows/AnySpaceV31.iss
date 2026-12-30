@@ -1,5 +1,8 @@
 ; AnySpace V.3.1 for Windows: the verified V3 remote desktop client plus the monitoring program that
 ; also takes the four commands of NHG OneSpace > AnySpace > Actions. A computer that has both only gets the new monitoring program.
+#ifndef Pack
+  #define Pack "lzma2"
+#endif
 [Setup]
 AppName=AnySpace V.3.1
 AppVersion=3.1
@@ -15,7 +18,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=output
 OutputBaseFilename={#Name}
-Compression=lzma2
+Compression={#Pack}
 SolidCompression=yes
 WizardStyle=modern
 

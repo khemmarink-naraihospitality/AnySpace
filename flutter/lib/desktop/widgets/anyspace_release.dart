@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ffi';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -11,6 +12,13 @@ const anySpaceProductVersion = '3.0.0';
 final anySpaceReleaseManifest =
     Uri.https('nhgspace.com', '/anyspace/version.json');
 final anySpaceOfficialPage = Uri.https('nhgspace.com', '/anyspace');
+
+String get anySpaceReleasePlatform {
+  if (Platform.isMacOS) {
+    return Abi.current() == Abi.macosArm64 ? 'macos_arm64' : 'macos_x64';
+  }
+  return 'windows_x64';
+}
 
 const _maxManifestBytes = 16 * 1024;
 const _maxInstallerBytes = 250 * 1024 * 1024;
@@ -46,14 +54,17 @@ class AnySpaceRelease {
   const AnySpaceRelease._(
       this.version, this.installer, this.sha256Hex, this.size);
 
-  factory AnySpaceRelease.fromJson(Object? json) {
+  factory AnySpaceRelease.fromJson(Object? json, {String platform = 'windows_x64'}) {
     if (json is! Map<String, dynamic> || json['schema_version'] != 1) {
       throw const FormatException('Unsupported AnySpace release manifest.');
     }
     final version = json['version'];
-    final windows = json['windows_x64'];
+    if (!['windows_x64', 'macos_arm64', 'macos_x64'].contains(platform)) {
+      throw const FormatException('Unsupported release platform.');
+    }
+    final windows = json[platform];
     if (version is! String || windows is! Map<String, dynamic>) {
-      throw const FormatException('Missing Windows release.');
+      throw const FormatException('Missing approved platform release.');
     }
     final parts = _versionParts(version);
     final url = windows['url'];
@@ -65,14 +76,15 @@ class AnySpaceRelease {
         size is! int ||
         size <= 0 ||
         size > _maxInstallerBytes) {
-      throw const FormatException('Invalid Windows release details.');
+      throw const FormatException('Invalid platform release details.');
     }
     // Accept the established V.3 spelling for a major release, or a fully
     // versioned filename. Exact strings rule out redirects, credentials,
     // nonstandard ports, encoded paths, alternate hosts, and other executables.
-    final full = 'https://nhgspace.com/download/AnySpace_V.$version-install.exe';
-    final major =
-        'https://nhgspace.com/download/AnySpace_V.${parts.first}-install.exe';
+    final suffix = platform == 'windows_x64' ? '-install.exe' :
+        (platform == 'macos_arm64' ? '-mac-arm64.dmg' : '-mac-x64.dmg');
+    final full = 'https://nhgspace.com/download/AnySpace_V.$version$suffix';
+    final major = 'https://nhgspace.com/download/AnySpace_V.${parts.first}$suffix';
     final isMajor = parts[1] == 0 && parts[2] == 0;
     if (url != full && !(isMajor && url == major)) {
       throw const FormatException('Installer is not on the approved download path.');
@@ -110,7 +122,7 @@ Future<AnySpaceRelease> fetchAnySpaceRelease() async {
       }
       bytes.addAll(chunk);
     }
-    return AnySpaceRelease.fromJson(jsonDecode(utf8.decode(bytes)));
+    return AnySpaceRelease.fromJson(jsonDecode(utf8.decode(bytes)), platform: anySpaceReleasePlatform);
   } finally {
     client.close(force: true);
   }

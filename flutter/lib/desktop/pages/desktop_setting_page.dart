@@ -82,7 +82,7 @@ class DesktopSettingPage extends StatefulWidget {
         !bind.isDisableSettings() &&
         bind.mainGetBuildinOption(key: kOptionHideRemotePrinterSetting) != 'Y')
       SettingsTabKey.printer,
-    if (isWindows && !isWeb) SettingsTabKey.health,
+    if ((isWindows || isMacOS) && !isWeb) SettingsTabKey.health,
     SettingsTabKey.about,
   ];
 

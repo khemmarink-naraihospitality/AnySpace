@@ -1,3 +1,4 @@
+import 'package:flutter_hbb/desktop/widgets/mac_anyspace_monitor.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
@@ -734,6 +735,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   @override
   void initState() {
     super.initState();
+    MacAnySpaceMonitor.instance.start();
     _updateTimer = periodic_immediate(const Duration(seconds: 1), () async {
       await gFFI.serverModel.fetchID();
       final error = await bind.mainGetError();

@@ -1,0 +1,49 @@
+name: Verify exact AnySpace V3 macOS candidate artifacts
+on:
+  push:
+    branches: [feat/anyspace-v3-macos]
+    paths: ['.github/workflows/anyspace-v3-macos-artifact-verify.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/feat/anyspace-v3-macos'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - artifact: 17890865195
+            name: AnySpace-V3-macOS-aarch64
+            zip_sha: 8c8e9cfda7e5861a654e1abf0e0af49e19945c7a97a13f0dabf8be72a639128e
+            dmg: AnySpace_V.3-mac-arm64.dmg
+          - artifact: 17890742733
+            name: AnySpace-V3-macOS-x86_64
+            zip_sha: 7d648df770352035426af48d4c747301423fff2f5544bbc1f0d7d34b0c8a20eb
+            dmg: AnySpace_V.3-mac-x64.dmg
+    steps:
+      - name: Verify provenance and entire stored ZIP and DMG
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ matrix.artifact }}
+          ARTIFACT_NAME: ${{ matrix.name }}
+          ZIP_SHA: ${{ matrix.zip_sha }}
+          DMG: ${{ matrix.dmg }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > meta.json
+          jq -e --arg id "$ARTIFACT_ID" --arg name "$ARTIFACT_NAME" --arg sha "sha256:$ZIP_SHA" '.id == ($id|tonumber) and .name == $name and .expired == false and .digest == $sha and .workflow_run.id == 51887359961 and .workflow_run.head_sha == "69bc7aa8036997be07b8031a719fb96eababdc2d"' meta.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > candidate.zip
+          echo "$ZIP_SHA  candidate.zip" | sha256sum --check
+          unzip -p candidate.zip "$DMG" > "$DMG"
+          unzip -p candidate.zip "$DMG.sha256" > "$DMG.sha256"
+          expected=$(awk 'NR==1 {print $1}' "$DMG.sha256")
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          echo "$expected  $DMG" | sha256sum --check
+          size=$(stat -c %s "$DMG")
+          if [[ "$DMG" == AnySpace_V.3-mac-arm64.dmg ]]; then
+            test "$expected" = "03522f3ae748cfe56db4f79d842b0217025ec38030b5b271b826ee6902e1335e"
+            test "$size" = "31849930"
+          fi
+          printf 'Verified entire DMG: %s SHA-256 %s size %s bytes\n' "$DMG" "$expected" "$size"

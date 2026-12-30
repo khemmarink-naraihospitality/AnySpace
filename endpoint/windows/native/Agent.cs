@@ -365,7 +365,7 @@ internal static class Agent
             }
             if(state==InstallState.Incomplete)
             {
-                if(MessageBox.Show("A previous incomplete monitoring installation was found. It has no enrollment configuration or scheduled task. Move the protected artifacts aside without deleting them and continue?","AnySpace V.3",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes) return 2;
+                if(MessageBox.Show("A previous incomplete monitoring installation was found. It has no enrollment configuration or scheduled task. Move the protected artifacts aside without deleting them and continue?","AnySpace V.4",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes) return 2;
                 // Re-check state after the user's consent and immediately before the move.
                 if(InspectCurrent(out folder,out oldTask,out oldCommands,out _)!=InstallState.Incomplete) return 49;
                 stage=49;
@@ -380,7 +380,7 @@ internal static class Agent
                 cfg=existing??throw new InvalidOperationException();
                 string action=state==InstallState.RepairTask?"repair the missing monitoring task":"update monitoring";
                 if(MessageBox.Show("Keep existing Property ("+cfg.property_name+") and "+action+"?\n\n"+
-                    "This version also lets IT update Windows and Google Chrome, restart or shut down this computer from NHG OneSpace. Nothing else can be run on it.","AnySpace V.3",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes) return 2;
+                    "This version also lets IT update Windows and Google Chrome, restart or shut down this computer from NHG OneSpace. Nothing else can be run on it.","AnySpace V.4",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes) return 2;
             }
             else
             {
@@ -417,7 +417,7 @@ internal static class Agent
                 File.Move(staged,Exe);
                 stage=28; registrationAttempted=true;
                 dynamic registered=Register(folder,oldTask is null,TaskName,"--report",
-                    "AnySpace V.3 inventory and patch compliance reporting (read-only).","PT15M","PT12M");
+                    "AnySpace V.4 inventory and patch compliance reporting (read-only).","PT15M","PT12M");
                 dynamic asking=Register(folder,oldCommands is null,CommandsTask,"--commands",
                     "Asks NHG OneSpace every 5 minutes whether IT has ordered a Windows update, a Google Chrome update, a restart or a shutdown of this computer. It can do nothing else.","PT5M","PT4H");
                 registered.Run(null);

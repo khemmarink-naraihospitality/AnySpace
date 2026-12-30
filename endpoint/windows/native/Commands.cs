@@ -13,7 +13,7 @@ namespace AnySpaceEndpoint;
 /// </summary>
 internal static class Commands
 {
-    internal const string Version="3.1.0";
+    internal const string Version="4.0.0";
     private const string Chrome="{8A69D345-D564-463C-AFF1-A69D9E530F96}";      // Google's own id for Chrome
     private const string NewWindows="3689bdc8-b205-4af4-8d4a-a63924c5e9d5";   // Microsoft's category "Upgrades"
 

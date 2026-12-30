@@ -1,17 +1,22 @@
-name: AnySpace V3.1 (takes commands from OneSpace)
-# Builds the 3.1 installer and tries it on real Windows machines against a stand-in server: it never
-# talks to NHG OneSpace and publishes nothing. The candidate is the artifact AnySpace-V3.1-candidate.
+name: AnySpace V4 for Windows
+# Builds the setup file and tries it on real Windows machines against a stand-in server: it never talks
+# to NHG OneSpace and publishes nothing. The setup file is the artifact AnySpace-V4-windows.
 on:
   push:
-    branches: [feat/anyspace-v3.1-commands]
-    paths: ['endpoint/windows/**', '.github/workflows/anyspace-v31.yml']
+    branches: [feat/anyspace-v4]
+    paths: ['endpoint/windows/**', '.github/workflows/anyspace-v4.yml']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: anyspace-v31
+  group: anyspace-v4-windows
   cancel-in-progress: true
+env:
+  # The remote desktop program, from a run of anyspace-v4-clients.yml.
+  CLIENT: '17823495999'
+  CLIENT_SHA: 69027bc12ff8ef0897abe94408226e6c27af3844e4c51404f47052a0c26a674d
+  REHEARSAL: 'yes' # with version 3's remote desktop program, until version 4's is built
 jobs:
   build:
     runs-on: windows-2022
@@ -47,7 +52,7 @@ jobs:
           if (-not (Has $test '127.0.0.1:8099')) { throw 'Wrong address in the test program.' }
           foreach ($mode in '--preflight','--test-setup-preflight','--test-inventory') { $p=Start-Process ./AnySpaceEndpoint.exe $mode -PassThru -Wait; if ($p.ExitCode -ne 0) { throw "$mode ended with $($p.ExitCode)" } }
           (Get-Item AnySpaceEndpoint.exe).VersionInfo | Format-List FileVersion,ProductName
-      - name: Fetch the verified V3 remote desktop client
+      - name: Fetch the remote desktop program, and install it here to see that it goes in by itself
         env:
           GH_TOKEN: ${{ github.token }}
         shell: powershell
@@ -55,28 +60,34 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $headers=@{ Authorization=("Bearer "+$env:GH_TOKEN); Accept='application/vnd.github+json'; 'X-GitHub-Api-Version'='2022-11-28' }
-          Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/17823495999/zip" -Headers $headers -OutFile client.zip
-          Expand-Archive client.zip client; Copy-Item client/AnySpace_V.3-native-install.exe .
-          if ((Get-FileHash AnySpace_V.3-native-install.exe).Hash -ne '69027BC12FF8EF0897ABE94408226E6C27AF3844E4C51404F47052A0C26A674D') { throw 'The V3 client is not the verified one.' }
+          Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:CLIENT/zip" -Headers $headers -OutFile client.zip
+          Expand-Archive client.zip client; Copy-Item client/*-native-install.exe AnySpace_V.4-native-install.exe
+          if ((Get-FileHash AnySpace_V.4-native-install.exe).Hash -ne $env:CLIENT_SHA) { throw 'This is not the remote desktop program named above.' }
+          ./AnySpace_V.4-native-install.exe --silent-install | Out-Null
+          $code="$env:ProgramFiles/AnySpace/data/app.so"
+          for ($i=0; $i -lt 120 -and -not ((Test-Path $code) -and (Get-Service AnySpace -ErrorAction SilentlyContinue).Status -eq 'Running'); $i++) { Start-Sleep 1 }
+          Get-Service AnySpace | Format-List Name,Status,StartType
+          $sha=(Get-FileHash $code).Hash.ToLowerInvariant(); if ([Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($code)) -notmatch '4\.0\.0' -and -not $env:REHEARSAL) { throw 'It does not call itself version 4.' }
+          "REMOTE_CODE_SHA=$sha" >> $env:GITHUB_ENV; "after $i s; its code: $sha"
       - name: Compile the installer, and one with the test program in it
         shell: powershell
         working-directory: endpoint/windows
         run: |
           $ErrorActionPreference='Stop'
           $iscc=Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          foreach ($x in @(@('AnySpace_V.3.1-install','AnySpaceEndpoint.exe','lzma2'),@('test-install','test-new.exe','zip/1'))) {
+          foreach ($x in @(@('AnySpace_V.4-install','AnySpaceEndpoint.exe','lzma2'),@('test-install','test-new.exe','zip/1'))) {
             $sha=(Get-FileHash $x[1]).Hash.ToLowerInvariant()
-            & $iscc /Q "/DName=$($x[0])" "/DMonitor=$($x[1])" "/DMonitorSha=$sha" "/DPack=$($x[2])" AnySpaceV31.iss
+            & $iscc /Q "/DName=$($x[0])" "/DMonitor=$($x[1])" "/DMonitorSha=$sha" "/DRemoteSha=$env:CLIENT_SHA" "/DRemoteCodeSha=$env:REMOTE_CODE_SHA" "/DPack=$($x[2])" AnySpaceV4.iss
             if ($LASTEXITCODE -ne 0) { throw 'Compiling the installer failed.' }
           }
-          $f=Get-Item output/AnySpace_V.3.1-install.exe; $h=(Get-FileHash $f).Hash.ToLowerInvariant(); "$h  $($f.Name)" | Set-Content "output/$($f.Name).sha256" -Encoding ascii; Write-Host "$h $($f.Length) bytes"
+          $f=Get-Item output/AnySpace_V.4-install.exe; $h=(Get-FileHash $f).Hash.ToLowerInvariant(); "$h  $($f.Name)" | Set-Content "output/$($f.Name).sha256" -Encoding ascii; Write-Host "$h $($f.Length) bytes"
           New-Item -ItemType Directory tried | Out-Null; Copy-Item test-new.exe,test-old.exe,output/test-install.exe tried
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: AnySpace-V3.1-candidate
-          path: endpoint/windows/output/AnySpace_V.3.1-install.exe*
+          name: AnySpace-V4-windows
+          path: endpoint/windows/output/AnySpace_V.4-install.exe*
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 60
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: for-tests

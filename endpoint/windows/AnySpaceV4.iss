@@ -1,13 +1,13 @@
-; AnySpace V.3.1 for Windows: the verified V3 remote desktop client plus the monitoring program that
-; also takes the four commands of NHG OneSpace > AnySpace > Actions. A computer that has both only gets the new monitoring program.
+; AnySpace V.4 for Windows: the remote desktop client, and the monitoring program that also takes the
+; commands of NHG OneSpace > AnySpace > Actions. A computer that is enrolled already keeps its enrollment.
 #ifndef Pack
   #define Pack "lzma2"
 #endif
 [Setup]
-AppName=AnySpace V.3.1
-AppVersion=3.1
+AppName=AnySpace V.4
+AppVersion=4.0.0
 AppPublisher=AnySpace
-DefaultDirName={autopf}\AnySpace V3 Setup
+DefaultDirName={autopf}\AnySpace V4 Setup
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 UsePreviousAppDir=no
@@ -23,7 +23,7 @@ SolidCompression=yes
 WizardStyle=modern
 
 [Files]
-Source: "AnySpace_V.3-native-install.exe"; DestDir: "{app}"; Flags: deleteafterinstall
+Source: "AnySpace_V.4-native-install.exe"; DestDir: "{app}"; Flags: deleteafterinstall
 Source: "{#Monitor}"; DestName: "AnySpaceEndpoint.exe"; DestDir: "{app}"; Flags: deleteafterinstall
 
 [Code]
@@ -68,21 +68,60 @@ begin
   Result := FileExists(ExpandConstant('{commonappdata}\AnySpaceEndpoint\config.json'));
 end;
 
-function HasRemoteDesktop(): Boolean;
+{ Where the remote desktop program is, or nothing. }
+function RemoteFolder(): String;
 begin
-  Result := RegKeyExists(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AnySpace') or
-    RegKeyExists(HKLM32, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AnySpace');
+  if not RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AnySpace', 'InstallLocation', Result) and
+     not RegQueryStringValue(HKLM32, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AnySpace', 'InstallLocation', Result) then
+    Result := '';
+end;
+
+function RemoteIsVersion4(): Boolean;
+var
+  Code: String;
+begin
+  Code := AddBackslash(RemoteFolder()) + 'data\app.so';
+  try
+    Result := FileExists(Code) and (CompareText(GetSHA256OfFile(Code), '{#RemoteCodeSha}') = 0);
+  except
+    Result := False; { being replaced just now }
+  end;
+end;
+
+{ Its own window, as on a computer that has none yet. }
+procedure InstallRemote(RemoteSetup: String);
+var
+  ResultCode: Integer;
+begin
+  if not ExecAsOriginalUser(RemoteSetup, '', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) then
+    RaiseException('Unable to open the AnySpace remote desktop setup.');
+  if ResultCode <> 0 then
+    RaiseException('The AnySpace remote desktop setup returned an error (Status ' + IntToStr(ResultCode) + ').');
+end;
+
+{ Over an older one, without its window. It answers before it has finished, so wait for the new files. }
+procedure UpdateRemote(RemoteSetup: String);
+var
+  ResultCode, I: Integer;
+begin
+  if Exec(RemoteSetup, '--silent-install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    for I := 1 to 180 do
+    begin
+      if RemoteIsVersion4() then Exit;
+      Sleep(1000);
+    end;
+  MsgBox('The AnySpace remote desktop on this computer was not updated. Monitoring is. Run this setup again later, or contact IT.', mbError, MB_OK);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   RemoteSetup, MonitorSetup: String;
   ResultCode: Integer;
-  WithRemote: Boolean;
+  Enrolled: Boolean;
 begin
   if CurStep <> ssPostInstall then Exit;
-  RemoteSetup := ExpandConstant('{app}\AnySpace_V.3-native-install.exe');
-  if CompareText(GetSHA256OfFile(RemoteSetup), '69027bc12ff8ef0897abe94408226e6c27af3844e4c51404f47052a0c26a674d') <> 0 then
+  RemoteSetup := ExpandConstant('{app}\AnySpace_V.4-native-install.exe');
+  if CompareText(GetSHA256OfFile(RemoteSetup), '{#RemoteSha}') <> 0 then
     RaiseException('Remote desktop setup failed integrity check.');
 
   MonitorSetup := ExpandConstant('{app}\AnySpaceEndpoint.exe');
@@ -93,22 +132,24 @@ begin
     RaiseException('Unable to start the compiled monitoring application. Review Windows application-control policy with IT.');
   CheckExit(ResultCode);
 
-  { A computer that is monitored already is only being updated: leave its remote desktop alone, and
-    where it has none ask before installing it. }
-  WithRemote := True;
-  if HasMonitoring() then
-    WithRemote := (not HasRemoteDesktop()) and
-      (MsgBox('The AnySpace remote desktop program is not installed on this computer. Install it as well?', mbConfirmation, MB_YESNO) = IDYES);
-  if WithRemote then
+  Enrolled := HasMonitoring();
+  if (not Enrolled) and (not RemoteIsVersion4()) then
   begin
-    if not ExecAsOriginalUser(RemoteSetup, '', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) then
-      RaiseException('Unable to open the verified AnySpace V3 native installer.');
-    if ResultCode <> 0 then
-      RaiseException('The AnySpace V3 native installer returned an error (Status ' + IntToStr(ResultCode) + ').');
-    if MsgBox('Confirm that the AnySpace V3 remote desktop installation completed. Continue to enroll this endpoint for monitoring?', mbConfirmation, MB_YESNO) <> IDYES then
+    InstallRemote(RemoteSetup);
+    if MsgBox('Confirm that the AnySpace remote desktop installation completed. Continue to enroll this endpoint for monitoring?', mbConfirmation, MB_YESNO) <> IDYES then
       RaiseException('Endpoint monitoring setup was cancelled.');
   end;
   if not Exec(MonitorSetup, '--setup', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) then
     RaiseException('Unable to start endpoint enrollment.');
   CheckExit(ResultCode);
+  { Last on a computer that was enrolled already: whoever is doing this may be connected through AnySpace itself. }
+  if Enrolled and (not RemoteIsVersion4()) then
+    if RemoteFolder() = '' then
+    begin
+      if MsgBox('The AnySpace remote desktop program is not installed on this computer. Install it as well?', mbConfirmation, MB_YESNO) = IDYES then
+        InstallRemote(RemoteSetup);
+    end
+    else if MsgBox('Update the AnySpace remote desktop on this computer to version 4 as well?' + #13#10#13#10 +
+        'It takes about half a minute. If you are connected through AnySpace now, you are cut off meanwhile.', mbConfirmation, MB_YESNO) = IDYES then
+      UpdateRemote(RemoteSetup);
 end;

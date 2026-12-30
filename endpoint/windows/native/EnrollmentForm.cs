@@ -14,7 +14,7 @@ internal sealed class EnrollmentForm : Form
 
     internal EnrollmentForm()
     {
-        Text="AnySpace V.3 - Endpoint monitoring";
+        Text="AnySpace V.4 - Endpoint monitoring";
         StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.FixedDialog;
         ClientSize=new Size(535,315);

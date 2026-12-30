@@ -40,9 +40,9 @@ function Press($window,[string]$button) {
 }
 function Words($window) { ($window.FindAll($down,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' ' }
 function Heard([string]$path) { if(Test-Path $heard){ Get-Content $heard | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.path -eq $path } } }
-function Enroll([string]$program,[string]$name,$started=$null) {
+function Enroll([string]$program,[string]$name,[string]$title='AnySpace V.4 - Endpoint monitoring',$started=$null) {
   $p=$started; if(-not $p) { $p=Start-Process $program '--setup' -PassThru; $null=$p.Handle }
-  $w=Window 'AnySpace V.3 - Endpoint monitoring'
+  $w=Window $title
   $edit=$w.FindFirst($down,(Is $auto::ControlTypeProperty ([Windows.Automation.ControlType]::Edit))); 
   # Not by keyboard: a test machine may show Windows' own first-run screens over everything.
   [Win.Api]::SendMessage([IntPtr]$edit.Current.NativeWindowHandle,0xC,[IntPtr]::Zero,'C'*43) | Out-Null; Press $w 'Load properties'; Start-Sleep 2; Picture "$name-form"
@@ -78,28 +78,37 @@ function Idle() { for($i=0;$i -lt 90 -and (Get-ScheduledTask $commands).State -e
 $server=Start-Process python -ArgumentList "`"$(Join-Path $PSScriptRoot 'stand_in.py')`" `"$Out`"" -PassThru -WindowStyle Hidden; Start-Sleep 2
 try {
   if($Part -eq 'upgrade') {
-    Enroll $Old '3.0' | Out-Null
+    # A computer with both parts already, the remote desktop one from our download page.
+    $folder="$env:ProgramFiles\AnySpace"; $code="$folder\data\app.so"; $older=Join-Path $env:TEMP 'AnySpace_V.2.exe'
+    Invoke-WebRequest -UseBasicParsing https://nhgspace.com/download/AnySpace_V.2.exe -OutFile $older; & $older --silent-install | Out-Null
+    for($i=0;$i -lt 120 -and -not ((Test-Path $code) -and (Get-Service AnySpace -ErrorAction SilentlyContinue).Status -eq 'Running');$i++){Start-Sleep 1}
+    function RemoteId() { Start-Process "$folder\AnySpace.exe" '--get-id' -RedirectStandardOutput "$Out\id.txt" -Wait -WindowStyle Hidden; ([IO.File]::ReadAllText("$Out\id.txt") -replace '\D') }
+    Start-Sleep 15; $id=RemoteId; $codeBefore=(Get-FileHash $code).Hash; Check 'an older remote desktop is there' ($id.Length -ge 6) "after $i s, an id of $($id.Length) digits"
+    Enroll $Old '3.0' 'AnySpace V.3 - Endpoint monitoring' | Out-Null
     Check '3.0 has no commands task' (-not (Get-ScheduledTask $commands -ErrorAction SilentlyContinue))
     $before=[IO.File]::ReadAllText((Join-Path $root 'config.json'))
-    # A computer with both parts already: the installer must go straight to its one question.
-    New-Item -Force 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AnySpace' | Out-Null
     $p=Start-Process $Installer '/SILENT' -PassThru; $null=$p.Handle
-    $q=Window 'AnySpace V.3'; Picture 'upgrade-question'; $said=Words $q; Press $q '*Yes'
-    $m=Window 'AnySpace'; Press $m '*OK'; $p.WaitForExit(60000) | Out-Null
-    Check 'upgrade: the installer ends well after one question' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
+    $q=Window 'AnySpace V.4'; Picture 'upgrade-question'; $said=Words $q; Press $q '*Yes'
+    $m=Window 'AnySpace'; Press $m '*OK'; $q=Window 'Setup'; Picture 'upgrade-remote'; $asked=Words $q; Press $q '*Yes'; $t=Measure-Command { $p.WaitForExit(240000) | Out-Null }
+    Check 'upgrade: the installer ends well' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
+    Check 'upgrade: it asks before it touches the remote desktop' ($asked -match 'cut off') $asked
+    for($i=0;$i -lt 60 -and (Get-Service AnySpace -ErrorAction SilentlyContinue).Status -ne 'Running';$i++){Start-Sleep 1}
+    Check 'upgrade: a newer remote desktop, running' ((Get-FileHash $code).Hash -ne $codeBefore -and (Get-Service AnySpace).Status -eq 'Running') ("{0:n0} s, and {1} s more until its service ran" -f $t.TotalSeconds,$i)
+    Start-Sleep 10; Check 'upgrade: and still the same id' ((RemoteId) -eq $id)
     Check 'upgrade: it says what IT will be able to do' ($said -match 'restart or shut down this computer') $said
     Check 'upgrade: same hotel, same computer, same key' ([IO.File]::ReadAllText((Join-Path $root 'config.json')) -eq $before)
     Installed 'upgrade'; Idle
     $r=Order 'nonsense' $null; Check 'upgrade: takes orders' ($r.status -eq 'failed' -and $r.message -match 'does not know') $r.message
     # Once more over itself, as the next version will be.
-    $p=Start-Process $New '--setup' -PassThru; $null=$p.Handle; Press (Window 'AnySpace V.3') '*Yes'; Press (Window 'AnySpace') '*OK'; $p.WaitForExit(30000)|Out-Null; Check 'again over itself' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"; Installed 'again'
+    $p=Start-Process $New '--setup' -PassThru; $null=$p.Handle; Press (Window 'AnySpace V.4') '*Yes'; Press (Window 'AnySpace') '*OK'; $p.WaitForExit(30000)|Out-Null; Check 'again over itself' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"; Installed 'again'
+    $p=Start-Process $Installer '/SILENT' -PassThru; $null=$p.Handle; Press (Window 'AnySpace V.4') '*Yes'; Press (Window 'AnySpace') '*OK'; $p.WaitForExit(30000)|Out-Null; Check 'the installer once more: nothing more to ask' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
   } elseif($Part -eq 'new') {
     # A computer with neither: the installer opens the remote desktop's own window first. That one is only closed here.
     $p=Start-Process $Installer '/SILENT' -PassThru; $null=$p.Handle; $w=$null
     for($i=0;$i -lt 240 -and -not $w;$i++) { Start-Sleep -Milliseconds 500; $w=$auto::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like 'AnySpace*' -and $_.Current.ProcessId -ne $p.Id -and (Get-Process -Id $_.Current.ProcessId).ProcessName -notlike '*.tmp' } | Select-Object -First 1 }
     Start-Sleep 5; Picture 'new-remote'; Check 'a new computer gets the remote desktop program first' ([bool]$w) "$($w.Current.Name) [$((Get-Process -Id $w.Current.ProcessId).ProcessName)]"
     [Win.Api]::PostMessage([IntPtr]$w.Current.NativeWindowHandle,0x10,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
-    Press (Window 'Setup') '*Yes'; Enroll $null 'new' $p | Out-Null; Installed 'new'
+    Press (Window 'Setup') '*Yes'; Enroll $null 'new' -started $p | Out-Null; Installed 'new'
   } else {
     $said=Enroll $New 'fresh'
     Check 'the window says what IT can do from outside' ($said -match 'restart or shut down this computer' -and $said -notmatch 'Does not execute')
@@ -108,7 +117,7 @@ try {
   if($Part -eq 'fresh') {
     for($i=0;$i -lt 300 -and -not (Heard '/report');$i++){Start-Sleep 1}
     $r=(Heard '/report' | Select-Object -Last 1).body; Check 'its report has the two new facts' ($r.last_boot_at -and $null -ne $r.restart_needed) "$($r.last_boot_at) $($r.restart_needed) errors: $($r.errors -join ',')"
-    Check 'it says which version it is' ((Heard '/agent/next' | Select-Object -Last 1).body.agent_version -eq '3.1.0')
+    Check 'it says which version it is' ((Heard '/agent/next' | Select-Object -Last 1).body.agent_version -eq '4.0.0')
     $t=Measure-Command { $p=Start-Process $exe '--commands' -PassThru -Wait }; Check 'asking when there is nothing: quick' ($p.ExitCode -eq 0 -and $t.TotalSeconds -lt 15) ("{0:n1} s, {1:n1} s of processor" -f $t.TotalSeconds,$p.TotalProcessorTime.TotalSeconds)
     $r=Order 'run_script' $null; Check 'an unknown order is refused' ($r.status -eq 'failed' -and $r.message -match 'does not know') $r.message
     foreach($a in @(@('restart',10,'/r','restarts'),@('shutdown',5,'/s','shuts down'))) {

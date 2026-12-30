@@ -68,13 +68,16 @@ internal static class Inventory
         var antivirus = Read("antivirus", () => Wmi(@"root\SecurityCenter2", "SELECT displayName FROM AntiVirusProduct")
             .Select(x=>Str(x["displayName"])).Where(x=>x.Length>0).Distinct().ToArray());
         var users = Read("local_users", ReadLocalUsers);
+        var boot = Read("last_boot", () => ManagementDateTimeConverter.ToDateTime(
+            Str(Wmi(@"root\cimv2","SELECT LastBootUpTime FROM Win32_OperatingSystem").First()["LastBootUpTime"])).ToUniversalTime().ToString("o"));
+        var restart = Read("restart_needed", () => (bool)Com("Microsoft.Update.SystemInfo").RebootRequired);
         var updates = Read("patches", () => includeUpdateSearch ? ReadUpdates() : throw new InvalidOperationException("Skipped in offline CI"));
         return new()
         {
             ["schema_version"]=1,["device_id"]=id.ToString(),["collected_at"]=DateTime.UtcNow.ToString("o"),
             ["hostname"]=Environment.MachineName,["ip_addresses"]=addresses,["os"]=os,["hardware"]=hardware,
             ["disks"]=disks,["software"]=software,["defender"]=defender,["firewall"]=firewall,
-            ["antivirus"]=antivirus,["local_users"]=users,["patches"]=updates,["errors"]=errors
+            ["antivirus"]=antivirus,["local_users"]=users,["patches"]=updates,["last_boot_at"]=boot,["restart_needed"]=restart,["errors"]=errors
         };
     }
 

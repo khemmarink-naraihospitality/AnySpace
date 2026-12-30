@@ -1,0 +1,120 @@
+# Tries the monitoring program on a throwaway Windows machine, by its own windows and the real Task
+# Scheduler, against stand_in.py. Uses the TESTAPI build only. Part: fresh, upgrade, chrome or windows.
+param([string]$Part,[string]$New,[string]$Old,[string]$Installer,[string]$Out)
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+$heard=Join-Path $Out 'heard.jsonl'; $orderFile=Join-Path $Out 'order.json'
+$root=Join-Path $env:ProgramData 'AnySpaceEndpoint'; $exe=Join-Path $root 'AnySpaceEndpoint.exe'
+$inventory='AnySpace Endpoint Inventory'; $commands='AnySpace Endpoint Commands'
+$script:bad=0
+function Check([string]$what,$true_,[string]$more='') { if($true_){Write-Host "ok   $what $more"}else{$script:bad++;Write-Host "BAD  $what $more"} }
+function Picture([string]$name) {
+  $b=[Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object Drawing.Bitmap $b.Width,$b.Height
+  $g=[Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save((Join-Path $Out "$name.png")); $g.Dispose(); $i.Dispose()
+}
+$auto=[Windows.Automation.AutomationElement]; $down=[Windows.Automation.TreeScope]::Descendants
+function Is($property,$value) { New-Object Windows.Automation.PropertyCondition($property,$value) }
+function Window([string]$title,[int]$seconds=90) {
+  for($i=0;$i -lt $seconds*2;$i++) { $w=$auto::RootElement.FindFirst([Windows.Automation.TreeScope]::Children,(Is $auto::NameProperty $title)); if($w){return $w}; Start-Sleep -Milliseconds 500 }
+  Picture 'no-window'; throw "No window called '$title'"
+}
+function Press($window,[string]$button) {
+  for($i=0;$i -lt 60;$i++) {
+    $b=$window.FindFirst($down,(New-Object Windows.Automation.AndCondition((Is $auto::NameProperty $button),(Is $auto::ControlTypeProperty ([Windows.Automation.ControlType]::Button)))))
+    if($b -and $b.Current.IsEnabled) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return }
+    Start-Sleep -Milliseconds 500
+  }
+  Picture 'no-button'; throw "No button '$button' to press"
+}
+function Words($window) { ($window.FindAll($down,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' ' }
+function Heard([string]$path) { if(Test-Path $heard){ Get-Content $heard | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.path -eq $path } } }
+function Enroll([string]$program,[string]$name) {
+  $p=Start-Process $program '--setup' -PassThru
+  $w=Window 'AnySpace V.3 - Endpoint monitoring'
+  $edit=$w.FindFirst($down,(Is $auto::ControlTypeProperty ([Windows.Automation.ControlType]::Edit))); $edit.SetFocus(); Start-Sleep -Milliseconds 300
+  [Windows.Forms.SendKeys]::SendWait('C'*43); Press $w 'Load properties'; Start-Sleep 2; Picture "$name-form"
+  $said=Words $w; Press $w 'Enroll & install monitoring'
+  $m=Window 'AnySpace'; Picture "$name-done"; Press $m 'OK'; $p.WaitForExit(30000) | Out-Null
+  Check "$name`: enrolled through its own window" ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
+  return $said
+}
+function Installed([string]$name) {
+  foreach($t in @(@($inventory,'--report','PT15M'),@($commands,'--commands','PT5M'))) {
+    $k=Get-ScheduledTask -TaskName $t[0] -ErrorAction SilentlyContinue
+    Check "$name`: task '$($t[0])'" ($k -and $k.Actions.Count -eq 1 -and $k.Actions[0].Execute -eq $exe -and $k.Actions[0].Arguments -eq $t[1] -and $k.Principal.UserId -eq 'SYSTEM' -and $k.Triggers[0].Repetition.Interval -eq $t[2]) "$($k.Actions[0].Arguments) $($k.Triggers[0].Repetition.Interval) $($k.Principal.UserId)"
+  }
+  $who=(Get-Acl $root).Access.IdentityReference.Value | Sort-Object -Unique
+  Check "$name`: only administrators and Windows itself may touch its folder" (($who -join ',') -eq 'BUILTIN\Administrators,NT AUTHORITY\SYSTEM') ($who -join ',')
+}
+# Gives an order, lets the scheduler run the task, and waits for how it ended.
+function Order([string]$action,$minutes,[int]$seconds=60) {
+  $id=[guid]::NewGuid().ToString(); [IO.File]::WriteAllText($orderFile,(@{id=$id;action=$action;warn_minutes=$minutes}|ConvertTo-Json -Compress))
+  $began=Get-Date; Start-ScheduledTask -TaskName $commands
+  while(((Get-Date)-$began).TotalSeconds -lt $seconds) {
+    $all=@(Heard '/agent/progress' | Where-Object { $_.body.id -eq $id }); $end=$all | Where-Object { $_.body.status -ne 'running' } | Select-Object -Last 1
+    if($end) { $all | ForEach-Object { Write-Host "       $($_.body.status): $($_.body.message)" }; for($i=0;$i -lt 60 -and (Get-ScheduledTask $commands).State -eq 'Running';$i++){Start-Sleep 1}; return $end.body }
+    Start-Sleep 1
+  }
+  Heard '/agent/progress' | Where-Object { $_.body.id -eq $id } | ForEach-Object { Write-Host "       $($_.body.status): $($_.body.message)" }
+  Write-Host "       no end within $seconds s; task: $((Get-ScheduledTask $commands).State), last result $((Get-ScheduledTaskInfo $commands).LastTaskResult)"; return $null
+}
+function Idle() { for($i=0;$i -lt 90 -and (Get-ScheduledTask $commands).State -eq 'Running';$i++){Start-Sleep 1} }
+
+$server=Start-Process python -ArgumentList "`"$(Join-Path $PSScriptRoot 'stand_in.py')`" `"$Out`"" -PassThru -WindowStyle Hidden; Start-Sleep 2
+try {
+  if($Part -eq 'upgrade') {
+    Enroll $Old '3.0' | Out-Null
+    Check '3.0 has no commands task' (-not (Get-ScheduledTask $commands -ErrorAction SilentlyContinue))
+    $before=[IO.File]::ReadAllText((Join-Path $root 'config.json'))
+    # A computer with both parts already: the installer must go straight to its one question.
+    New-Item -Force 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AnySpace' | Out-Null
+    $p=Start-Process $Installer '/SILENT' -PassThru
+    $q=Window 'AnySpace V.3'; Picture 'upgrade-question'; $said=Words $q; Press $q 'Yes'
+    $m=Window 'AnySpace'; Press $m 'OK'; $p.WaitForExit(60000) | Out-Null
+    Check 'upgrade: the installer ends well after one question' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
+    Check 'upgrade: it says what IT will be able to do' ($said -match 'restart or shut down this computer') $said
+    Check 'upgrade: same hotel, same computer, same key' ([IO.File]::ReadAllText((Join-Path $root 'config.json')) -eq $before)
+    Installed 'upgrade'; Idle
+    $r=Order 'nonsense' $null; Check 'upgrade: takes orders' ($r.status -eq 'failed' -and $r.message -match 'does not know') $r.message
+    # Once more over itself, as the next version will be.
+    $p=Start-Process $New '--setup' -PassThru; Press (Window 'AnySpace V.3') 'Yes'; Press (Window 'AnySpace') 'OK'; $p.WaitForExit(30000)|Out-Null; Check 'again over itself' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"; Installed 'again'
+  } else {
+    $said=Enroll $New 'fresh'
+    Check 'the window says what IT can do from outside' ($said -match 'restart or shut down this computer' -and $said -notmatch 'Does not execute')
+    Installed 'fresh'; Idle
+  }
+  if($Part -eq 'fresh') {
+    for($i=0;$i -lt 300 -and -not (Heard '/report');$i++){Start-Sleep 1}
+    $r=(Heard '/report' | Select-Object -Last 1).body; Check 'its report has the two new facts' ($r.last_boot_at -and $null -ne $r.restart_needed) "$($r.last_boot_at) $($r.restart_needed) errors: $($r.errors -join ',')"
+    Check 'it says which version it is' ((Heard '/agent/next' | Select-Object -Last 1).body.agent_version -eq '3.1.0')
+    $t=Measure-Command { $p=Start-Process $exe '--commands' -PassThru -Wait }; Check 'asking when there is nothing: quick' ($p.ExitCode -eq 0 -and $t.TotalSeconds -lt 15) ("{0:n1} s, {1:n1} s of processor" -f $t.TotalSeconds,$p.TotalProcessorTime.TotalSeconds)
+    $r=Order 'run_script' $null; Check 'an unknown order is refused' ($r.status -eq 'failed' -and $r.message -match 'does not know') $r.message
+    foreach($a in @(@('restart',15,'/r','restarts'),@('shutdown',5,'/s','shuts down'))) {
+      $r=Order $a[0] $a[1]; Check "$($a[0]): Windows accepted" ($r.status -eq 'done' -and $r.message -match "$($a[3]) in $($a[1]) minutes") $r.message
+      Start-Sleep 2; Picture $a[0]; $again=Order 'restart' 15; Check '... and a second one is refused meanwhile' ($again.status -eq 'failed' -and $again.message -match 'already under way') $again.message
+      & "$env:SystemRoot\System32\shutdown.exe" /a; Check "$($a[0]): it was really under way (stopped here)" ($LASTEXITCODE -eq 0)
+      $e=Get-WinEvent -FilterHashtable @{LogName='System';Id=1074} -MaxEvents 1 -ErrorAction SilentlyContinue; Check '... with the notice to whoever is using it' ($e.Message -match 'NHG IT: this computer will') (($e.Message -split "`n" | Where-Object {$_ -match 'Comment'}) -join '').Trim()
+    }
+    # An answer that makes no sense does nothing.
+    [IO.File]::WriteAllText($orderFile,'{"id":"not-an-id","action":"restart","warn_minutes":1}'); $p=Start-Process $exe '--commands' -PassThru -Wait; & "$env:SystemRoot\System32\shutdown.exe" /a 2>$null; Check 'a senseless answer: nothing done' ($p.ExitCode -eq 30 -and $LASTEXITCODE -ne 0) "exit $($p.ExitCode)"
+    Stop-Process $server -Force; $p=Start-Process $exe '--commands' -PassThru -Wait; Check 'no server: nothing done' ($p.ExitCode -eq 30) "exit $($p.ExitCode)"
+  }
+  if($Part -eq 'chrome') {
+    $key='HKLM:\SOFTWARE\WOW6432Node\Google\Update\Clients\{8A69D345-D564-463C-AFF1-A69D9E530F96}'; $now=(Get-ItemProperty $key).pv; Write-Host "Chrome here: $now"
+    $r=Order 'update_chrome' $null 300; Check 'with updates switched off by a policy it says it failed' ($r.status -eq 'failed') $r.message
+    # GitHub's machines keep Chrome from updating; an ordinary computer does not.
+    Remove-Item 'HKLM:\SOFTWARE\Policies\Google\Update' -Recurse -Force -ErrorAction SilentlyContinue; Get-NetFirewallRule -DisplayName '*GoogleUpdate*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    Get-Service | Where-Object { $_.Name -match '^(gupdate|gupdatem|GoogleUpdater)' } | ForEach-Object { Write-Host "service $($_.Name) $($_.StartType)"; Set-Service $_.Name -StartupType Manual }
+    $r=Order 'update_chrome' $null 900; Check 'an ordinary computer' ($r.status -eq 'done') $r.message
+    Set-ItemProperty $key pv '120.0.6099.71'; $r=Order 'update_chrome' $null 900; $after=(Get-ItemProperty $key).pv
+    Check 'an old Chrome is brought up to date' ($r.status -eq 'done' -and [version]$after -ge [version]$now -and $r.message -match 'installed, it was 120') "$($r.message) registry: $after file: $((Get-Item "$env:ProgramFiles\Google\Chrome\Application\chrome.exe").VersionInfo.ProductVersion)"
+  }
+  if($Part -eq 'windows') {
+    foreach($s in 'wuauserv','UsoSvc','bits','cryptsvc') { Set-Service $s -StartupType Manual -ErrorAction SilentlyContinue }; Start-Service wuauserv
+    $r=Order 'update_windows' $null 2700; Check 'Windows update to the end' ($r.status -eq 'done' -and ($r.message -match '^Installed 1 update' -or $r.message -match '^Nothing to install')) "$($r.message) restart needed: $($r.restart_needed)"
+    if($r.message -match '^Installed') { $h=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().QueryHistory(0,3); Check "Windows' own history has it" ($h.Item(0).ClientApplicationID -eq 'AnySpace Endpoint' -and $h.Item(0).ResultCode -in 2,3) "$($h.Item(0).Title) result $($h.Item(0).ResultCode)"; Check 'a new report followed' ([bool](Heard '/report' | Where-Object { $_.at -gt (Heard '/agent/progress' | Select-Object -First 1).at })) }
+  }
+} catch { $script:bad++; Write-Host "BAD  $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"; Picture 'stopped' }
+finally { Stop-Process $server -Force -ErrorAction SilentlyContinue; & "$env:SystemRoot\System32\shutdown.exe" /a 2>$null }
+Write-Host "BAD: $script:bad"; exit [int]($script:bad -gt 0)

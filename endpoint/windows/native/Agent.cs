@@ -11,8 +11,13 @@ internal sealed record Config(string device_id,string property_name,string repor
 
 internal static class Agent
 {
+#if TESTAPI
+    // Only the build that is tried on a test machine against its own stand-in server. Never released.
+    internal const string ApiBase="http://127.0.0.1:8099/api/anyspace";
+#else
     internal const string ApiBase="https://one.nhgspace.com/api/anyspace";
-    private const string TaskName="AnySpace Endpoint Inventory";
+#endif
+    private const string TaskName="AnySpace Endpoint Inventory", CommandsTask="AnySpace Endpoint Commands";
     private static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"AnySpaceEndpoint");
     private static readonly string Exe=Path.Combine(Root,"AnySpaceEndpoint.exe");
     private static readonly string ConfigPath=Path.Combine(Root,"config.json");
@@ -103,15 +108,15 @@ internal static class Agent
     private static byte[] DecodeToken(Config cfg) =>
         ProtectedData.Unprotect(Convert.FromBase64String(cfg.token_dpapi),Entropy,DataProtectionScope.LocalMachine);
 
-    private static async Task<JsonDocument> Post(string path,string token,object? body=null)
+    internal static async Task<JsonDocument> Post(string path,string token,object? body=null)
     {
-        if(path is not ("/enrollment-options" or "/enroll" or "/report") || string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException();
+        if(path is not ("/enrollment-options" or "/enroll" or "/report" or "/agent/next" or "/agent/progress") || string.IsNullOrWhiteSpace(token)) throw new InvalidOperationException();
         using var request=new HttpRequestMessage(HttpMethod.Post,ApiBase+path);
         request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
         if(body is not null) request.Content=new StringContent(JsonSerializer.Serialize(body),Encoding.UTF8,"application/json");
         using var response=await Http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        if(path=="/report") return JsonDocument.Parse("{}");
+        if(path is "/report" or "/agent/progress") return JsonDocument.Parse("{}");
         // Bound untrusted server response before parsing. Never log response or auth headers.
         await using var stream=await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
         using var buffer=new MemoryStream();
@@ -220,20 +225,26 @@ internal static class Agent
         return taskExists?InstallState.Enrolled:InstallState.RepairTask;
     }
 
-    private static InstallState InspectCurrent(out dynamic folder,out dynamic? oldTask,out Config? config)
+    private static InstallState InspectCurrent(out dynamic folder,out dynamic? oldTask,out dynamic? oldCommands,out Config? config)
     {
         try { folder=Folder(); } catch(Exception e){Diagnostic(40,e);throw new StateException(40);}
-        try { oldTask=GetTask(folder); } catch(Exception e){Diagnostic(41,e);throw new StateException(41);}
+        try { oldTask=GetTask(folder); oldCommands=GetTask(folder,CommandsTask); } catch(Exception e){Diagnostic(41,e);throw new StateException(41);}
         bool expected;
-        try { expected=oldTask is not null && IsExpectedTask(oldTask); }
+        try
+        {
+            expected=oldTask is not null && IsExpectedTask(oldTask);
+            if(oldCommands is not null && !IsExpectedTask(oldCommands,"--commands")) throw new InvalidOperationException();
+        }
         catch(Exception e){Diagnostic(47,e);throw new StateException(47);}
-        return InspectState(Root,oldTask is not null,expected,out config);
+        var state=InspectState(Root,oldTask is not null,expected,out config);
+        if(oldCommands is not null && (state==InstallState.Fresh || state==InstallState.Incomplete)) throw new StateException(48);
+        return state;
     }
 
     internal static int Preflight()
     {
         if(!IsElevated()||!Environment.Is64BitProcess) return 21;
-        try { _=InspectCurrent(out _,out _,out _);return 0; }
+        try { _=InspectCurrent(out _,out _,out _,out _);return 0; }
         catch(StateException e){return e.Status;}
         catch(Exception e){return Diagnostic(50,e);}
     }
@@ -308,7 +319,7 @@ internal static class Agent
         }
     }
 
-    private static bool IsExpectedTask(dynamic task)
+    private static bool IsExpectedTask(dynamic task,string arguments="--report")
     {
         if ((int)task.Definition.Actions.Count != 1) return false;
         dynamic action=task.Definition.Actions.Item(1);
@@ -317,25 +328,25 @@ internal static class Agent
         if((int)task.Definition.Principal.LogonType!=5) return false;
         string userId=(string)task.Definition.Principal.UserId;
         if(!userId.Equals("SYSTEM",StringComparison.OrdinalIgnoreCase) && !userId.Equals("NT AUTHORITY\\SYSTEM",StringComparison.OrdinalIgnoreCase) && userId!="S-1-5-18") return false;
-        if(path.Equals(Exe,StringComparison.OrdinalIgnoreCase)&&args=="--report") return true;
-        return path.Equals(systemPowerShell,StringComparison.OrdinalIgnoreCase)&&
+        if(path.Equals(Exe,StringComparison.OrdinalIgnoreCase)&&args==arguments) return true;
+        return arguments=="--report"&&path.Equals(systemPowerShell,StringComparison.OrdinalIgnoreCase)&&
             args.Equals("-NoProfile -NonInteractive -File \""+OldScript+"\"",StringComparison.OrdinalIgnoreCase);
     }
 
-    private static dynamic Register(dynamic folder,bool create)
+    private static dynamic Register(dynamic folder,bool create,string name,string arguments,string description,string every,string limit)
     {
         dynamic service=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service",true)!)!;
         service.Connect();
         dynamic task=service.NewTask(0);
-        task.RegistrationInfo.Description="AnySpace V.3 inventory and patch compliance reporting (read-only).";
+        task.RegistrationInfo.Description=description;
         task.Principal.UserId="SYSTEM"; task.Principal.LogonType=5; task.Principal.RunLevel=1;
-        task.Settings.MultipleInstances=2; task.Settings.ExecutionTimeLimit="PT12M"; task.Settings.StartWhenAvailable=true;
+        task.Settings.MultipleInstances=2; task.Settings.ExecutionTimeLimit=limit; task.Settings.StartWhenAvailable=true;
         task.Settings.DisallowStartIfOnBatteries=false; task.Settings.StopIfGoingOnBatteries=false;
         dynamic trigger=task.Triggers.Create(1);
         trigger.StartBoundary=DateTime.Now.AddMinutes(1).ToString("yyyy-MM-ddTHH:mm:ss");
-        trigger.Repetition.Interval="PT15M"; trigger.Enabled=true;
-        dynamic action=task.Actions.Create(0); action.Path=Exe; action.Arguments="--report"; action.WorkingDirectory=Root;
-        return folder.RegisterTaskDefinition(TaskName,task,create?2:6,"SYSTEM",null,5,null);
+        trigger.Repetition.Interval=every; trigger.Enabled=true;
+        dynamic action=task.Actions.Create(0); action.Path=Exe; action.Arguments=arguments; action.WorkingDirectory=Root;
+        return folder.RegisterTaskDefinition(name,task,create?2:6,"SYSTEM",null,5,null);
     }
 
     internal static int Setup()
@@ -345,15 +356,21 @@ internal static class Agent
         {
             if(!IsElevated()||!Environment.Is64BitProcess) return 21;
             string source=Environment.ProcessPath??throw new InvalidOperationException();
-            var state=InspectCurrent(out dynamic folder,out dynamic? oldTask,out Config? existing);
+            var state=InspectCurrent(out dynamic folder,out dynamic? oldTask,out dynamic? oldCommands,out Config? existing);
+            // An order from IT in progress, such as a Windows update, is not cut short. Asking alone takes a second or two.
+            for(int i=0;oldCommands is not null && (int)oldCommands.State==4;i++)
+            {
+                if(i==15) return 44;
+                Thread.Sleep(1000);
+            }
             if(state==InstallState.Incomplete)
             {
                 if(MessageBox.Show("A previous incomplete monitoring installation was found. It has no enrollment configuration or scheduled task. Move the protected artifacts aside without deleting them and continue?","AnySpace V.3",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes) return 2;
                 // Re-check state after the user's consent and immediately before the move.
-                if(InspectCurrent(out folder,out oldTask,out _)!=InstallState.Incomplete) return 49;
+                if(InspectCurrent(out folder,out oldTask,out oldCommands,out _)!=InstallState.Incomplete) return 49;
                 stage=49;
                 Directory.Move(Root,Root+".incomplete-"+Guid.NewGuid().ToString("N"));
-                if(InspectCurrent(out folder,out oldTask,out _)!=InstallState.Fresh) return 49;
+                if(InspectCurrent(out folder,out oldTask,out oldCommands,out _)!=InstallState.Fresh) return 49;
                 state=InstallState.Fresh;
             }
             bool upgrade=state is InstallState.Enrolled or InstallState.RepairTask;
@@ -362,7 +379,8 @@ internal static class Agent
             {
                 cfg=existing??throw new InvalidOperationException();
                 string action=state==InstallState.RepairTask?"repair the missing monitoring task":"update monitoring";
-                if(MessageBox.Show("Keep existing Property ("+cfg.property_name+") and "+action+"?","AnySpace V.3",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes) return 2;
+                if(MessageBox.Show("Keep existing Property ("+cfg.property_name+") and "+action+"?\n\n"+
+                    "This version also lets IT update Windows and Google Chrome, restart or shut down this computer from NHG OneSpace. Nothing else can be run on it.","AnySpace V.3",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes) return 2;
             }
             else
             {
@@ -398,8 +416,12 @@ internal static class Agent
                 }
                 File.Move(staged,Exe);
                 stage=28; registrationAttempted=true;
-                dynamic registered=Register(folder,oldTask is null);
+                dynamic registered=Register(folder,oldTask is null,TaskName,"--report",
+                    "AnySpace V.3 inventory and patch compliance reporting (read-only).","PT15M","PT12M");
+                dynamic asking=Register(folder,oldCommands is null,CommandsTask,"--commands",
+                    "Asks NHG OneSpace every 5 minutes whether IT has ordered a Windows update, a Google Chrome update, a restart or a shutdown of this computer. It can do nothing else.","PT5M","PT4H");
                 registered.Run(null);
+                asking.Run(null);
                 MessageBox.Show("Monitoring installed. Check the first successful report in the console before deploying to another endpoint.","AnySpace");
                 return 0;
             }
@@ -421,6 +443,8 @@ internal static class Agent
                             File.Move(backup,Exe);
                         }
                         if(oldXml is not null) folder.RegisterTask(TaskName,oldXml,6,"SYSTEM",null,5,null);
+                        // The program put back may be one that takes no commands.
+                        if(oldCommands is null && GetTask(folder,CommandsTask) is not null) folder.DeleteTask(CommandsTask,0);
                     }
                     catch { return 29; }
                 }
@@ -429,6 +453,19 @@ internal static class Agent
         }
         catch(StateException e) { return e.Status; }
         catch(Exception e) { return Diagnostic(stage,e); }
+    }
+
+    internal static int RunCommands()
+    {
+        byte[]? raw=null;
+        try
+        {
+            if(!IsElevated()) return 21;
+            raw=DecodeToken(LoadConfig());
+            return Commands.Run(Encoding.UTF8.GetString(raw));
+        }
+        catch { return 30; }
+        finally { if(raw is not null) CryptographicOperations.ZeroMemory(raw); }
     }
 
     internal static int Report()

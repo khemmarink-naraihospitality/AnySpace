@@ -23,7 +23,7 @@ internal static class Program
                         if(root.GetProperty("schema_version").GetInt32()!=1 ||
                            root.GetProperty("device_id").GetString()!=id.ToString() ||
                            string.IsNullOrEmpty(root.GetProperty("hostname").GetString())) return 31;
-                        foreach(var field in new[]{"os","hardware","disks","ip_addresses","software","defender","firewall","antivirus","patches","local_users","errors"})
+                        foreach(var field in new[]{"os","hardware","disks","ip_addresses","software","defender","firewall","antivirus","patches","local_users","last_boot_at","restart_needed","errors"})
                             if(!root.TryGetProperty(field,out _)) return 31;
                         if(root.GetProperty("os").ValueKind!=JsonValueKind.Object || root.GetProperty("hardware").ValueKind!=JsonValueKind.Object) return 31;
                     }
@@ -33,6 +33,8 @@ internal static class Program
                     return Agent.Setup();
                 case "--report":
                     return Agent.Report();
+                case "--commands":
+                    return Agent.RunCommands();
                 default:
                     return 21;
             }

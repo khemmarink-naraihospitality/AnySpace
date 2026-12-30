@@ -11,7 +11,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>AnySpaceEndpoint</AssemblyName>
-    <Version>3.0.0</Version>
+    <Version>3.1.0</Version>
+    <!-- The build tried on a test machine against tests/stand_in.py. Never released. -->
+    <DefineConstants Condition="'$(ForTests)'=='true'">$(DefineConstants);TESTAPI</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.Management" Version="8.0.0" />

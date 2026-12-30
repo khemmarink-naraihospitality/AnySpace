@@ -1,0 +1,118 @@
+name: AnySpace V3.1 (takes commands from OneSpace)
+# Builds the 3.1 installer and tries it on real Windows machines against a stand-in server: it never
+# talks to NHG OneSpace and publishes nothing. The candidate is the artifact AnySpace-V3.1-candidate.
+on:
+  push:
+    branches: [feat/anyspace-v3.1-commands]
+    paths: ['endpoint/windows/**', '.github/workflows/anyspace-v31.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: anyspace-v31
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Build the monitoring program (to release, for tests, and 3.0 for the upgrade test)
+        shell: powershell
+        working-directory: endpoint/windows
+        run: |
+          $ErrorActionPreference='Stop'
+          git fetch --quiet --depth 1 https://github.com/${{ github.repository }} feat/anyspace-v3-native-monitor
+          New-Item -ItemType Directory test-src,old-src | Out-Null
+          Copy-Item native/* test-src
+          foreach ($f in 'Agent.cs','AnySpaceEndpoint.csproj','EnrollmentForm.cs','Inventory.cs','Program.cs') { cmd /c "git show FETCH_HEAD:endpoint/windows/native/$f > old-src\$f" }
+          $a=[IO.File]::ReadAllText("$pwd/old-src/Agent.cs"); $b=$a.Replace('https://one.nhgspace.com/api/anyspace','http://127.0.0.1:8099/api/anyspace'); if ($a -eq $b) { throw 'The 3.0 source is not what it was.' }
+          [IO.File]::WriteAllText("$pwd/old-src/Agent.cs",$b)
+          foreach ($x in @(@('native','false','AnySpaceEndpoint.exe'),@('test-src','true','test-new.exe'),@('old-src','false','test-old.exe'))) {
+            dotnet publish "$($x[0])/AnySpaceEndpoint.csproj" -c Release -r win-x64 --self-contained true -o "$($x[0])/publish" "-p:ForTests=$($x[1])" -v quiet -nologo
+            if ($LASTEXITCODE -ne 0) { throw "Compiling $($x[0]) failed." }
+            Copy-Item "$($x[0])/publish/AnySpaceEndpoint.exe" $x[2]
+          }
+      - name: The one to release talks to OneSpace, and only the test one to the test server
+        shell: powershell
+        working-directory: endpoint/windows
+        run: |
+          function Has($file,$text) { $s=[Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes("$pwd/$file")); $t=[Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes("$pwd/$file"),1,(Get-Item $file).Length-2); $s.Contains($text) -or $t.Contains($text) }
+          if (-not (Has 'AnySpaceEndpoint.exe' 'https://one.nhgspace.com/api/anyspace') -or (Has 'AnySpaceEndpoint.exe' '127.0.0.1:8099')) { throw 'Wrong address in the program to release.' }
+          if (-not (Has 'test-new.exe' '127.0.0.1:8099')) { throw 'Wrong address in the test program.' }
+          foreach ($mode in '--preflight','--test-setup-preflight','--test-inventory') { $p=Start-Process ./AnySpaceEndpoint.exe $mode -PassThru -Wait; if ($p.ExitCode -ne 0) { throw "$mode ended with $($p.ExitCode)" } }
+          (Get-Item AnySpaceEndpoint.exe).VersionInfo | Format-List FileVersion,ProductName
+      - name: Fetch the verified V3 remote desktop client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: powershell
+        working-directory: endpoint/windows
+        run: |
+          $ErrorActionPreference='Stop'
+          $headers=@{ Authorization=("Bearer "+$env:GH_TOKEN); Accept='application/vnd.github+json'; 'X-GitHub-Api-Version'='2022-11-28' }
+          Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/17823495999/zip" -Headers $headers -OutFile client.zip
+          Expand-Archive client.zip client; Copy-Item client/AnySpace_V.3-native-install.exe .
+          if ((Get-FileHash AnySpace_V.3-native-install.exe).Hash -ne '69027BC12FF8EF0897ABE94408226E6C27AF3844E4C51404F47052A0C26A674D') { throw 'The V3 client is not the verified one.' }
+      - name: Compile the installer, and one with the test program in it
+        shell: powershell
+        working-directory: endpoint/windows
+        run: |
+          $ErrorActionPreference='Stop'
+          $iscc=Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          foreach ($x in @(@('AnySpace_V.3.1-install','AnySpaceEndpoint.exe'),@('test-install','test-new.exe'))) {
+            $sha=(Get-FileHash $x[1]).Hash.ToLowerInvariant()
+            & $iscc /Q "/DName=$($x[0])" "/DMonitor=$($x[1])" "/DMonitorSha=$sha" AnySpaceV31.iss
+            if ($LASTEXITCODE -ne 0) { throw 'Compiling the installer failed.' }
+          }
+          $f=Get-Item output/AnySpace_V.3.1-install.exe; $h=(Get-FileHash $f).Hash.ToLowerInvariant(); "$h  $($f.Name)" | Set-Content "output/$($f.Name).sha256" -Encoding ascii; Write-Host "$h $($f.Length) bytes"
+          New-Item -ItemType Directory tried | Out-Null; Copy-Item test-new.exe,test-old.exe,output/test-install.exe tried
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: AnySpace-V3.1-candidate
+          path: endpoint/windows/output/AnySpace_V.3.1-install.exe*
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: for-tests
+          path: endpoint/windows/tried
+          if-no-files-found: error
+          retention-days: 2
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: fresh, os: windows-2025 }
+          - { part: fresh, os: windows-2022 }
+          - { part: fresh, os: windows-11-arm }
+          - { part: upgrade, os: windows-2025 }
+          - { part: upgrade, os: windows-11-arm }
+          - { part: chrome, os: windows-2025 }
+          - { part: chrome, os: windows-2022 }
+          - { part: windows, os: windows-2025 }
+          - { part: windows, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: endpoint/windows/tests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: for-tests
+          path: tried
+      - name: Try it
+        shell: powershell
+        run: ./endpoint/windows/tests/Try-Endpoint.ps1 -Part ${{ matrix.part }} -New "$pwd\tried\test-new.exe" -Old "$pwd\tried\test-old.exe" -Installer "$pwd\tried\test-install.exe" -Out "$pwd\heard"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: heard-${{ matrix.part }}-${{ matrix.os }}
+          path: heard
+          retention-days: 5

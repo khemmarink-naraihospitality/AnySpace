@@ -57,8 +57,7 @@ enum Commands {
         if !system.isEmpty {
             let names = system.prefix(3).map(\.title).joined(separator: ", ")
             let shown = Notice.show("update", names)
-            message.append("\(names) is left to whoever uses this Mac: it restarts it and may ask for their password. "
-                + (shown ? "They have been asked on its screen." : "Nobody is signed in to be asked now."))
+            message.append("\(names) waits for this Mac's user: " + (shown ? "a window on its screen asks them to install it." : "nobody is signed in now."))
         }
         tell("Checking what is still missing.")
         report()

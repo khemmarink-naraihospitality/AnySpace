@@ -232,7 +232,7 @@ def updates_part():
     check("and then it is the newest", x["status"] == "done" and "newest" in x["message"])
     x = order("update_macos", seconds=2700)
     check("macOS's updates to the end", x["status"] == "done" and re.search(r"^(Installed \d|Nothing to install|macOS)", x["message"]))
-    if "left to whoever uses this Mac" in x["message"]:
+    if "waits for this Mac's user" in x["message"]:
         said = window(os.path.basename(TOOL), "is ready for this Mac", 20)
         picture("macos-notice")
         press(os.path.basename(TOOL), "Open Software Update")

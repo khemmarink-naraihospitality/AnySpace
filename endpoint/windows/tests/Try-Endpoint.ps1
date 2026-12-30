@@ -3,7 +3,7 @@
 param([string]$Part,[string]$New,[string]$Old,[string]$Installer,[string]$Out)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing
-Add-Type -Namespace Win -Name Api -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);'
+Add-Type -Namespace Win -Name Api -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l); [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr w,string l);'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $heard=Join-Path $Out 'heard.jsonl'; $orderFile=Join-Path $Out 'order.json'
 $root=Join-Path $env:ProgramData 'AnySpaceEndpoint'; $exe=Join-Path $root 'AnySpaceEndpoint.exe'
@@ -38,8 +38,9 @@ function Heard([string]$path) { if(Test-Path $heard){ Get-Content $heard | ForEa
 function Enroll([string]$program,[string]$name) {
   $p=Start-Process $program '--setup' -PassThru; $null=$p.Handle
   $w=Window 'AnySpace V.3 - Endpoint monitoring'
-  $edit=$w.FindFirst($down,(Is $auto::ControlTypeProperty ([Windows.Automation.ControlType]::Edit))); $edit.SetFocus(); Start-Sleep -Milliseconds 300
-  [Windows.Forms.SendKeys]::SendWait('C'*43); Press $w 'Load properties'; Start-Sleep 2; Picture "$name-form"
+  $edit=$w.FindFirst($down,(Is $auto::ControlTypeProperty ([Windows.Automation.ControlType]::Edit))); 
+  # Not by keyboard: a test machine may show Windows' own first-run screens over everything.
+  [Win.Api]::SendMessage([IntPtr]$edit.Current.NativeWindowHandle,0xC,[IntPtr]::Zero,'C'*43) | Out-Null; Press $w 'Load properties'; Start-Sleep 2; Picture "$name-form"
   $said=Words $w; Press $w 'Enroll*install monitoring'
   $m=Window 'AnySpace'; Picture "$name-done"; Press $m '*OK'; $p.WaitForExit(30000) | Out-Null
   Check "$name`: enrolled through its own window" ($p.ExitCode -eq 0) "exit $($p.ExitCode)"

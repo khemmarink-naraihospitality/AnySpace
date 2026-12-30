@@ -17,6 +17,8 @@ internal static class Commands
     private const string Chrome="{8A69D345-D564-463C-AFF1-A69D9E530F96}";      // Google's own id for Chrome
     private const string NewWindows="3689bdc8-b205-4af4-8d4a-a63924c5e9d5";   // Microsoft's category "Upgrades"
 
+    private const int SwitchedOff=unchecked((int)0x80070422);                  // the service is disabled
+
     private sealed record Order(string Id,string Action,int Minutes);
     private static string token="", id="";
 
@@ -115,7 +117,11 @@ internal static class Commands
         session.ClientApplicationID="AnySpace Endpoint";
         dynamic found;
         try { found=session.CreateUpdateSearcher().Search("IsInstalled=0 and IsHidden=0 and Type='Software'"); }
-        catch(Exception e) { Finish(false,$"Windows could not look for updates ({Code(e.HResult)})."); return; }
+        catch(Exception e)
+        {
+            Finish(false,(e.HResult==SwitchedOff?"Windows Update is switched off on this computer":"Windows could not look for updates")+$" ({Code(e.HResult)}).");
+            return;
+        }
         if((int)found.ResultCode is not (2 or 3)) { Finish(false,"Windows could not look for updates."); return; }
 
         var wanted=new List<dynamic>();
@@ -186,7 +192,9 @@ internal static class Commands
         string? before=ChromeVersion();
         if(string.IsNullOrEmpty(before)) { Finish(false,"Google Chrome is not installed for everybody on this computer."); return; }
         Tell("Asking Google for the newest version.");
-        dynamic bundle=Com("GoogleUpdate.Update3WebMachine").createAppBundleWeb();
+        dynamic bundle;
+        try { bundle=Com("GoogleUpdate.Update3WebMachine").createAppBundleWeb(); }
+        catch(Exception e) { Finish(false,$"Google's updater is missing or switched off on this computer ({Code(e.HResult)})."); return; }
         bundle.initialize();
         bundle.createInstalledApp(Chrome);
         bundle.checkForUpdate();

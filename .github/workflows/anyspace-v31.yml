@@ -98,6 +98,8 @@ jobs:
           - { part: chrome, os: windows-2022 }
           - { part: windows, os: windows-2025 }
           - { part: windows, os: windows-2022 }
+          - { part: chrome, os: windows-11-arm }
+          - { part: windows, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:

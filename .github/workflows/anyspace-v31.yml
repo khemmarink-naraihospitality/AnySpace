@@ -92,6 +92,7 @@ jobs:
           - { part: fresh, os: windows-2025 }
           - { part: fresh, os: windows-2022 }
           - { part: fresh, os: windows-11-arm }
+          - { part: new, os: windows-2025 }
           - { part: upgrade, os: windows-2025 }
           - { part: upgrade, os: windows-11-arm }
           - { part: chrome, os: windows-2025 }

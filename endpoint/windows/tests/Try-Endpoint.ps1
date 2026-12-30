@@ -1,5 +1,5 @@
 # Tries the monitoring program on a throwaway Windows machine, by its own windows and the real Task
-# Scheduler, against stand_in.py. Uses the TESTAPI build only. Part: fresh, upgrade, chrome or windows.
+# Scheduler, against stand_in.py. Uses the TESTAPI build only. Part: fresh, new, upgrade, chrome or windows.
 param([string]$Part,[string]$New,[string]$Old,[string]$Installer,[string]$Out)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing
@@ -35,8 +35,8 @@ function Press($window,[string]$button) {
 }
 function Words($window) { ($window.FindAll($down,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' ' }
 function Heard([string]$path) { if(Test-Path $heard){ Get-Content $heard | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.path -eq $path } } }
-function Enroll([string]$program,[string]$name) {
-  $p=Start-Process $program '--setup' -PassThru; $null=$p.Handle
+function Enroll([string]$program,[string]$name,$started=$null) {
+  $p=$started; if(-not $p) { $p=Start-Process $program '--setup' -PassThru; $null=$p.Handle }
   $w=Window 'AnySpace V.3 - Endpoint monitoring'
   $edit=$w.FindFirst($down,(Is $auto::ControlTypeProperty ([Windows.Automation.ControlType]::Edit))); 
   # Not by keyboard: a test machine may show Windows' own first-run screens over everything.
@@ -88,6 +88,13 @@ try {
     $r=Order 'nonsense' $null; Check 'upgrade: takes orders' ($r.status -eq 'failed' -and $r.message -match 'does not know') $r.message
     # Once more over itself, as the next version will be.
     $p=Start-Process $New '--setup' -PassThru; $null=$p.Handle; Press (Window 'AnySpace V.3') '*Yes'; Press (Window 'AnySpace') '*OK'; $p.WaitForExit(30000)|Out-Null; Check 'again over itself' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"; Installed 'again'
+  } elseif($Part -eq 'new') {
+    # A computer with neither: the installer opens the remote desktop's own window first. That one is only closed here.
+    $p=Start-Process $Installer '/SILENT' -PassThru; $null=$p.Handle; $w=$null
+    for($i=0;$i -lt 240 -and -not $w;$i++) { Start-Sleep -Milliseconds 500; $w=$auto::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like 'AnySpace*' -and $_.Current.ProcessId -ne $p.Id -and (Get-Process -Id $_.Current.ProcessId).ProcessName -notlike '*.tmp' } | Select-Object -First 1 }
+    Start-Sleep 5; Picture 'new-remote'; Check 'a new computer gets the remote desktop program first' ([bool]$w) "$($w.Current.Name) [$((Get-Process -Id $w.Current.ProcessId).ProcessName)]"
+    [Win.Api]::PostMessage([IntPtr]$w.Current.NativeWindowHandle,0x10,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
+    Press (Window 'Setup') '*Yes'; Enroll $null 'new' $p | Out-Null; Installed 'new'
   } else {
     $said=Enroll $New 'fresh'
     Check 'the window says what IT can do from outside' ($said -match 'restart or shut down this computer' -and $said -notmatch 'Does not execute')
@@ -99,9 +106,9 @@ try {
     Check 'it says which version it is' ((Heard '/agent/next' | Select-Object -Last 1).body.agent_version -eq '3.1.0')
     $t=Measure-Command { $p=Start-Process $exe '--commands' -PassThru -Wait }; Check 'asking when there is nothing: quick' ($p.ExitCode -eq 0 -and $t.TotalSeconds -lt 15) ("{0:n1} s, {1:n1} s of processor" -f $t.TotalSeconds,$p.TotalProcessorTime.TotalSeconds)
     $r=Order 'run_script' $null; Check 'an unknown order is refused' ($r.status -eq 'failed' -and $r.message -match 'does not know') $r.message
-    foreach($a in @(@('restart',15,'/r','restarts'),@('shutdown',5,'/s','shuts down'))) {
+    foreach($a in @(@('restart',10,'/r','restarts'),@('shutdown',5,'/s','shuts down'))) {
       $r=Order $a[0] $a[1]; Check "$($a[0]): Windows accepted" ($r.status -eq 'done' -and $r.message -match "$($a[3]) in $($a[1]) minutes") $r.message
-      Start-Sleep 2; Picture $a[0]; $again=Order 'restart' 15; Check '... and a second one is refused meanwhile' ($again.status -eq 'failed' -and $again.message -match 'already under way') $again.message
+      Start-Sleep 4; Picture $a[0]; $again=Order 'restart' 1; Check '... and a second one is refused meanwhile' ($again.status -eq 'failed' -and $again.message -match 'already under way') $again.message
       Check "$($a[0]): it was really under way (stopped here)" ((CallOff) -eq 0)
       $e=Get-WinEvent -FilterHashtable @{LogName='System';Id=1074} -MaxEvents 1 -ErrorAction SilentlyContinue; Check '... with the notice to whoever is using it' ($e.Message -match 'NHG IT: this computer will') (($e.Message -split "`n" | Where-Object {$_ -match 'Comment'}) -join '').Trim()
     }

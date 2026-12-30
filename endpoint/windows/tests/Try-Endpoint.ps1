@@ -17,7 +17,12 @@ function Picture([string]$name) {
 $auto=[Windows.Automation.AutomationElement]; $down=[Windows.Automation.TreeScope]::Descendants
 function Is($property,$value) { New-Object Windows.Automation.PropertyCondition($property,$value) }
 function Window([string]$title,[int]$seconds=90) {
-  for($i=0;$i -lt $seconds*2;$i++) { $w=$auto::RootElement.FindFirst([Windows.Automation.TreeScope]::Children,(Is $auto::NameProperty $title)); if($w){return $w}; Start-Sleep -Milliseconds 500 }
+  for($i=0;$i -lt $seconds*2;$i++) {
+    $w=$auto::RootElement.FindFirst([Windows.Automation.TreeScope]::Children,(Is $auto::NameProperty $title))
+    # A question that belongs to another window hangs under that one.
+    if(-not $w) { $w=$auto::RootElement.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.FindFirst([Windows.Automation.TreeScope]::Children,(New-Object Windows.Automation.AndCondition((Is $auto::NameProperty $title),(Is $auto::ClassNameProperty '#32770')))) } | Where-Object { $_ } | Select-Object -First 1 }
+    if($w){return $w}; Start-Sleep -Milliseconds 500
+  }
   Picture 'no-window'; throw "No window called '$title'"
 }
 function Press($window,[string]$button) {

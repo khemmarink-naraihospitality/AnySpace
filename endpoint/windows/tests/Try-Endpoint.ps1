@@ -128,13 +128,16 @@ try {
     Remove-Item 'HKLM:\SOFTWARE\Policies\Google\Update' -Recurse -Force -ErrorAction SilentlyContinue; Get-NetFirewallRule -DisplayName '*GoogleUpdate*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     Get-Service | Where-Object { $_.Name -match '^(gupdate|gupdatem|GoogleUpdater)' } | ForEach-Object { Write-Host "service $($_.Name) $($_.StartType)"; Set-Service $_.Name -StartupType Manual }
     $r=Order 'update_chrome' $null 900; Check 'an ordinary computer' ($r.status -eq 'done') $r.message
-    Set-ItemProperty $key pv '120.0.6099.71'; $r=Order 'update_chrome' $null 900; $after=(Get-ItemProperty $key).pv
-    Check 'an old Chrome is brought up to date' ($r.status -eq 'done' -and [version]$after -ge [version]$now -and $r.message -match 'installed, it was 120') "$($r.message) registry: $after file: $((Get-Item "$env:ProgramFiles\Google\Chrome\Application\chrome.exe").VersionInfo.ProductVersion)"
+    foreach($i in 1..4) { # more than once: how the updater answers at the end varies
+      Set-ItemProperty $key pv '120.0.6099.71'; $r=Order 'update_chrome' $null 900; $after=(Get-ItemProperty $key).pv
+      Check "an old Chrome is brought up to date ($i)" ($r.status -eq 'done' -and [version]$after -ge [version]$now -and $r.message -match 'installed, it was 120') "$($r.message) registry: $after file: $((Get-Item "$env:ProgramFiles\Google\Chrome\Application\chrome.exe").VersionInfo.ProductVersion)"
+    }
+    $r=Order 'update_chrome' $null 300; Check 'and then it is the newest' ($r.status -eq 'done' -and $r.message -match 'is the newest version') $r.message
   }
   if($Part -eq 'windows') {
     foreach($s in 'wuauserv','UsoSvc','bits','cryptsvc') { Set-Service $s -StartupType Manual -ErrorAction SilentlyContinue }; Start-Service wuauserv
     $r=Order 'update_windows' $null 2700; Check 'Windows update to the end' ($r.status -eq 'done' -and ($r.message -match '^Installed 1 update' -or $r.message -match '^Nothing to install')) "$($r.message) restart needed: $($r.restart_needed)"
-    if($r.message -match '^Installed') { $h=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().QueryHistory(0,3); Check "Windows' own history has it" ($h.Item(0).ClientApplicationID -eq 'AnySpace Endpoint' -and $h.Item(0).ResultCode -in 2,3) "$($h.Item(0).Title) result $($h.Item(0).ResultCode)"; Check 'a new report followed' ([bool](Heard '/report' | Where-Object { $_.at -gt (Heard '/agent/progress' | Select-Object -First 1).at })) }
+    if($r.message -match '^Installed') { $h=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().QueryHistory(0,20); $ours=0..($h.Count-1) | ForEach-Object { $h.Item($_) } | Where-Object { $_.ClientApplicationID -eq 'AnySpace Endpoint' } | Select-Object -First 1; Check "Windows' own history has it" ($ours -and $ours.ResultCode -in 2,3) "$($ours.Title) result $($ours.ResultCode)"; Check 'a new report followed' ([bool](Heard '/report' | Where-Object { $_.at -gt (Heard '/agent/progress' | Select-Object -First 1).at })) }
   }
 } catch { $script:bad++; Write-Host "BAD  $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"; Picture 'stopped' }
 finally { Stop-Process $server -Force -ErrorAction SilentlyContinue; CallOff | Out-Null }

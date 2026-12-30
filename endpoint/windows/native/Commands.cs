@@ -200,6 +200,7 @@ internal static class Commands
         bundle.checkForUpdate();
         dynamic app=bundle.appWeb[0];
         bool asked=false;
+        DateTime? nothing=null;
         for(var end=DateTime.UtcNow.AddMinutes(30);DateTime.UtcNow<end;Thread.Sleep(1000))
         {
             dynamic now=app.currentState;
@@ -210,14 +211,22 @@ internal static class Commands
                 Tell($"Installing Chrome {(string)now.availableVersion}.");
                 bundle.install();
             }
-            else if(state==16) { Finish(true,$"Chrome {before} is the newest version."); return; }
-            else if(state==17) { Finish(false,$"Google's updater answered with an error ({Code((int)now.errorCode)}). {(string)now.completionMessage}".Trim()); return; }
-            else if(state==14)
+            else if(state is 14 or 16 or 17) // installed, nothing newer, or an error
             {
-                string open=Process.GetProcessesByName("chrome").Length>0?" Whoever has it open gets it the next time Chrome is opened.":"";
-                Agent.Report();
-                Finish(true,$"Chrome {ChromeVersion()} installed, it was {before}.{open}");
-                return;
+                // Once it has installed, the updater may already be answering that there is nothing newer.
+                // What counts is the version that is there now.
+                string? after=ChromeVersion();
+                if(after!=before)
+                {
+                    string open=Process.GetProcessesByName("chrome").Length>0?" Whoever has it open gets it the next time Chrome is opened.":"";
+                    Agent.Report();
+                    Finish(true,$"Chrome {after} installed, it was {before}.{open}");
+                    return;
+                }
+                if(state==17) { Finish(false,$"Google's updater answered with an error ({Code((int)now.errorCode)}). {(string)now.completionMessage}".Trim()); return; }
+                if(!asked) { Finish(true,$"Chrome {before} is the newest version."); return; }
+                nothing??=DateTime.UtcNow;
+                if(DateTime.UtcNow-nothing>TimeSpan.FromMinutes(1)) { Finish(false,"Google's updater ended without installing the new version."); return; }
             }
         }
         Finish(false,"Google's updater did not finish within half an hour.");

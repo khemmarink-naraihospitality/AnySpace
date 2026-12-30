@@ -63,7 +63,7 @@ jobs:
           Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:CLIENT/zip" -Headers $headers -OutFile client.zip
           Expand-Archive client.zip client; Copy-Item client/*-native-install.exe AnySpace_V.4-native-install.exe
           if ((Get-FileHash AnySpace_V.4-native-install.exe).Hash -ne $env:CLIENT_SHA) { throw 'This is not the remote desktop program named above.' }
-          ./AnySpace_V.4-native-install.exe --silent-install | Out-Null
+          Start-Process ./AnySpace_V.4-native-install.exe --silent-install # no waiting: what it starts goes on running
           $code="$env:ProgramFiles/AnySpace/data/app.so"
           for ($i=0; $i -lt 120 -and -not ((Test-Path $code) -and (Get-Service AnySpace -ErrorAction SilentlyContinue).Status -eq 'Running'); $i++) { Start-Sleep 1 }
           Get-Service AnySpace | Format-List Name,Status,StartType

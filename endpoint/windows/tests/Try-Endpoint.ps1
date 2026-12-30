@@ -80,7 +80,7 @@ try {
   if($Part -eq 'upgrade') {
     # A computer with both parts already, the remote desktop one from our download page.
     $folder="$env:ProgramFiles\AnySpace"; $code="$folder\data\app.so"; $older=Join-Path $env:TEMP 'AnySpace_V.2.exe'
-    Invoke-WebRequest -UseBasicParsing https://nhgspace.com/download/AnySpace_V.2.exe -OutFile $older; & $older --silent-install | Out-Null
+    Invoke-WebRequest -UseBasicParsing https://nhgspace.com/download/AnySpace_V.2.exe -OutFile $older; Start-Process $older --silent-install
     for($i=0;$i -lt 120 -and -not ((Test-Path $code) -and (Get-Service AnySpace -ErrorAction SilentlyContinue).Status -eq 'Running');$i++){Start-Sleep 1}
     function RemoteId() { Start-Process "$folder\AnySpace.exe" '--get-id' -RedirectStandardOutput "$Out\id.txt" -Wait -WindowStyle Hidden; ([IO.File]::ReadAllText("$Out\id.txt") -replace '\D') }
     Start-Sleep 15; $id=RemoteId; $codeBefore=(Get-FileHash $code).Hash; Check 'an older remote desktop is there' ($id.Length -ge 6) "after $i s, an id of $($id.Length) digits"

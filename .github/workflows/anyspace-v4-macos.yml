@@ -1,0 +1,82 @@
+name: AnySpace V4 for Mac
+# Builds the monitoring program, tries it on real Macs against a stand-in server, and puts it into the app
+# and the app into its disk image. It never talks to NHG OneSpace and publishes nothing. The disk images are
+# the artifacts AnySpace-V4-mac-AppleSilicon and AnySpace-V4-mac-Intel.
+on:
+  push:
+    branches: [feat/anyspace-v4]
+    paths: ['endpoint/macos/**', '.github/workflows/anyspace-v4-macos.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: anyspace-v4-macos
+  cancel-in-progress: true
+jobs:
+  mac:
+    name: ${{ matrix.kind }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # app: the artifact of anyspace-v4-clients.yml with this kind's app, and its sum. 0 while there is none.
+        include:
+          - { kind: AppleSilicon, os: macos-26, arch: arm64, target: arm64-apple-macos12.3, app: 0, sum: '' }
+          - { kind: Intel, os: macos-15-intel, arch: x86_64, target: x86_64-apple-macos10.15, app: 0, sum: '' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      TRY: python3 endpoint/macos/tests/try_endpoint.py ${{ github.workspace }}/made/AnySpaceMonitorTest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            endpoint
+      - name: Compile, to release and for the tests
+        run: |
+          mkdir made heard; cd endpoint/macos
+          swiftc -swift-version 5 -target ${{ matrix.target }} -O *.swift -o ../../made/AnySpaceMonitor
+          swiftc -swift-version 5 -target ${{ matrix.target }} -O -D TESTAPI *.swift -o ../../made/AnySpaceMonitorTest
+          cd ../../made; codesign --force --sign - AnySpaceMonitor AnySpaceMonitorTest
+          grep -q 'https://one.nhgspace.com/api/anyspace' AnySpaceMonitor && ! grep -q '127.0.0.1:8099' AnySpaceMonitor
+          grep -q '127.0.0.1:8099' AnySpaceMonitorTest
+          for f in *; do lipo -archs $f; ./$f --test-inventory; done
+      - name: 'Try: its windows, installing, updating, taking it off'
+        run: $TRY heard/windows windows
+      - name: 'Try: the orders'
+        if: '!cancelled()'
+        run: sudo /Library/PrivilegedHelperTools/com.naraihospitality.anyspace.endpoint --remove || true; $TRY heard/orders orders
+      - name: 'Try: Chrome and macOS updates'
+        if: '!cancelled()'
+        run: sudo /Library/PrivilegedHelperTools/com.naraihospitality.anyspace.endpoint --remove || true; $TRY heard/updates updates
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: heard-${{ matrix.kind }}
+          path: heard
+          retention-days: 5
+      - name: Put it into the app, and the app into its disk image
+        if: ${{ !cancelled() && matrix.app != 0 }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/${{ matrix.app }}/zip > app.zip; unzip -q app.zip -d app; T=$(ls app/*.tgz)
+          echo "${{ matrix.sum }}  $T" | shasum -a 256 -c -
+          mkdir image; tar -C image -xzf "$T"; APP=image/AnySpace.app
+          cp made/AnySpaceMonitor $APP/Contents/MacOS/; codesign --force --deep --sign - $APP
+          for f in AnySpace AnySpaceMonitor; do test "$(lipo -archs $APP/Contents/MacOS/$f)" = ${{ matrix.arch }}; done
+          FILE=AnySpace_Mac_${{ matrix.kind }}_V.4.dmg; brew install -q create-dmg
+          create-dmg --volname AnySpace --icon AnySpace.app 200 190 --hide-extension AnySpace.app --window-size 800 400 --app-drop-link 600 185 $FILE $APP
+          hdiutil verify -quiet $FILE; hdiutil attach $FILE -readonly -nobrowse -mountpoint /tmp/seen
+          codesign --verify --deep --strict --verbose=2 /tmp/seen/AnySpace.app; /tmp/seen/AnySpace.app/Contents/MacOS/AnySpaceMonitor --test-inventory
+          strings -a /tmp/seen/AnySpace.app/Contents/Frameworks/App.framework/App | grep -c '^4\.0\.0$'; hdiutil detach /tmp/seen
+          shasum -a 256 $FILE | tee $FILE.sha256; stat -f '%z bytes' $FILE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() && matrix.app != 0 }}
+        with:
+          name: AnySpace-V4-mac-${{ matrix.kind }}
+          path: AnySpace_Mac_*.dmg*
+          if-no-files-found: error
+          retention-days: 60

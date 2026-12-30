@@ -4,9 +4,9 @@ internal sealed class EnrollmentForm : Form
 {
     private readonly TextBox code=new(){UseSystemPasswordChar=true,Width=360};
     private readonly ComboBox properties=new(){DropDownStyle=ComboBoxStyle.DropDownList,Width=490};
-    private readonly Button load=new(){Text="Load properties",Width=122};
-    private readonly Button install=new(){Text="Enroll & install monitoring",Enabled=false,Width=230};
-    private readonly Button cancel=new(){Text="Cancel",DialogResult=DialogResult.Cancel,Width=120};
+    private readonly Button load=new(){Text="Load properties",Width=122,Height=30};
+    private readonly Button install=new(){Text="Enroll && install monitoring",Enabled=false,Width=230,Height=30};
+    private readonly Button cancel=new(){Text="Cancel",DialogResult=DialogResult.Cancel,Width=120,Height=30};
     private readonly Label status=new(){AutoSize=false,Width=490,Height=46};
     private string verifiedCode="";
     internal string PropertyName=>properties.SelectedItem as string??"";
@@ -22,11 +22,11 @@ internal sealed class EnrollmentForm : Form
         Font=new Font("Segoe UI",10);
         var instruction=new Label{Text="Enter the one-time enrollment code issued by your IT administrator.",AutoSize=false,Width=490,Height=38};
         instruction.Location=new Point(18,16);
-        code.Location=new Point(18,55);load.Location=new Point(386,54);
+        code.Location=new Point(18,55);load.Location=new Point(386,52);
         properties.Location=new Point(18,103);
         var privacy=new Label{Text="Reports hardware, software, OS updates, protection status, IP addresses and local account names to NHG OneSpace. From there IT can update Windows and Google Chrome, restart or shut down this computer. Nothing else can be run on it.",AutoSize=false,Width=490,Height=76,Location=new Point(18,142)};
         status.Location=new Point(18,223);
-        cancel.Location=new Point(18,274);install.Location=new Point(278,274);
+        cancel.Location=new Point(18,270);install.Location=new Point(278,270);
         Controls.AddRange(new Control[]{instruction,code,load,properties,privacy,status,cancel,install});
         CancelButton=cancel;
         code.TextChanged+=(_,_)=>{verifiedCode="";properties.Items.Clear();install.Enabled=false;status.Text="";};

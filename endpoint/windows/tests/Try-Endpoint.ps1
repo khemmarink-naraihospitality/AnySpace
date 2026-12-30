@@ -21,7 +21,7 @@ function Window([string]$title,[int]$seconds=90) {
 }
 function Press($window,[string]$button) {
   for($i=0;$i -lt 60;$i++) {
-    $b=$window.FindFirst($down,(New-Object Windows.Automation.AndCondition((Is $auto::NameProperty $button),(Is $auto::ControlTypeProperty ([Windows.Automation.ControlType]::Button)))))
+    $b=$window.FindAll($down,(Is $auto::ControlTypeProperty ([Windows.Automation.ControlType]::Button))) | Where-Object { $_.Current.Name -like $button } | Select-Object -First 1
     if($b -and $b.Current.IsEnabled) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return }
     Start-Sleep -Milliseconds 500
   }
@@ -30,11 +30,11 @@ function Press($window,[string]$button) {
 function Words($window) { ($window.FindAll($down,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' ' }
 function Heard([string]$path) { if(Test-Path $heard){ Get-Content $heard | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.path -eq $path } } }
 function Enroll([string]$program,[string]$name) {
-  $p=Start-Process $program '--setup' -PassThru
+  $p=Start-Process $program '--setup' -PassThru; $null=$p.Handle
   $w=Window 'AnySpace V.3 - Endpoint monitoring'
   $edit=$w.FindFirst($down,(Is $auto::ControlTypeProperty ([Windows.Automation.ControlType]::Edit))); $edit.SetFocus(); Start-Sleep -Milliseconds 300
   [Windows.Forms.SendKeys]::SendWait('C'*43); Press $w 'Load properties'; Start-Sleep 2; Picture "$name-form"
-  $said=Words $w; Press $w 'Enroll & install monitoring'
+  $said=Words $w; Press $w 'Enroll*install monitoring'
   $m=Window 'AnySpace'; Picture "$name-done"; Press $m 'OK'; $p.WaitForExit(30000) | Out-Null
   Check "$name`: enrolled through its own window" ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
   return $said
@@ -59,6 +59,8 @@ function Order([string]$action,$minutes,[int]$seconds=60) {
   Heard '/agent/progress' | Where-Object { $_.body.id -eq $id } | ForEach-Object { Write-Host "       $($_.body.status): $($_.body.message)" }
   Write-Host "       no end within $seconds s; task: $((Get-ScheduledTask $commands).State), last result $((Get-ScheduledTaskInfo $commands).LastTaskResult)"; return $null
 }
+# Calls off a restart or shutdown that is under way. 0 when there was one.
+function CallOff() { cmd /c "shutdown /a >nul 2>nul"; return $LASTEXITCODE }
 function Idle() { for($i=0;$i -lt 90 -and (Get-ScheduledTask $commands).State -eq 'Running';$i++){Start-Sleep 1} }
 
 $server=Start-Process python -ArgumentList "`"$(Join-Path $PSScriptRoot 'stand_in.py')`" `"$Out`"" -PassThru -WindowStyle Hidden; Start-Sleep 2
@@ -69,7 +71,7 @@ try {
     $before=[IO.File]::ReadAllText((Join-Path $root 'config.json'))
     # A computer with both parts already: the installer must go straight to its one question.
     New-Item -Force 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AnySpace' | Out-Null
-    $p=Start-Process $Installer '/SILENT' -PassThru
+    $p=Start-Process $Installer '/SILENT' -PassThru; $null=$p.Handle
     $q=Window 'AnySpace V.3'; Picture 'upgrade-question'; $said=Words $q; Press $q 'Yes'
     $m=Window 'AnySpace'; Press $m 'OK'; $p.WaitForExit(60000) | Out-Null
     Check 'upgrade: the installer ends well after one question' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
@@ -78,7 +80,7 @@ try {
     Installed 'upgrade'; Idle
     $r=Order 'nonsense' $null; Check 'upgrade: takes orders' ($r.status -eq 'failed' -and $r.message -match 'does not know') $r.message
     # Once more over itself, as the next version will be.
-    $p=Start-Process $New '--setup' -PassThru; Press (Window 'AnySpace V.3') 'Yes'; Press (Window 'AnySpace') 'OK'; $p.WaitForExit(30000)|Out-Null; Check 'again over itself' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"; Installed 'again'
+    $p=Start-Process $New '--setup' -PassThru; $null=$p.Handle; Press (Window 'AnySpace V.3') 'Yes'; Press (Window 'AnySpace') 'OK'; $p.WaitForExit(30000)|Out-Null; Check 'again over itself' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"; Installed 'again'
   } else {
     $said=Enroll $New 'fresh'
     Check 'the window says what IT can do from outside' ($said -match 'restart or shut down this computer' -and $said -notmatch 'Does not execute')
@@ -93,11 +95,11 @@ try {
     foreach($a in @(@('restart',15,'/r','restarts'),@('shutdown',5,'/s','shuts down'))) {
       $r=Order $a[0] $a[1]; Check "$($a[0]): Windows accepted" ($r.status -eq 'done' -and $r.message -match "$($a[3]) in $($a[1]) minutes") $r.message
       Start-Sleep 2; Picture $a[0]; $again=Order 'restart' 15; Check '... and a second one is refused meanwhile' ($again.status -eq 'failed' -and $again.message -match 'already under way') $again.message
-      & "$env:SystemRoot\System32\shutdown.exe" /a; Check "$($a[0]): it was really under way (stopped here)" ($LASTEXITCODE -eq 0)
+      Check "$($a[0]): it was really under way (stopped here)" ((CallOff) -eq 0)
       $e=Get-WinEvent -FilterHashtable @{LogName='System';Id=1074} -MaxEvents 1 -ErrorAction SilentlyContinue; Check '... with the notice to whoever is using it' ($e.Message -match 'NHG IT: this computer will') (($e.Message -split "`n" | Where-Object {$_ -match 'Comment'}) -join '').Trim()
     }
     # An answer that makes no sense does nothing.
-    [IO.File]::WriteAllText($orderFile,'{"id":"not-an-id","action":"restart","warn_minutes":1}'); $p=Start-Process $exe '--commands' -PassThru -Wait; & "$env:SystemRoot\System32\shutdown.exe" /a 2>$null; Check 'a senseless answer: nothing done' ($p.ExitCode -eq 30 -and $LASTEXITCODE -ne 0) "exit $($p.ExitCode)"
+    [IO.File]::WriteAllText($orderFile,'{"id":"not-an-id","action":"restart","warn_minutes":1}'); $p=Start-Process $exe '--commands' -PassThru -Wait; Check 'a senseless answer: nothing done' ($p.ExitCode -eq 30 -and (CallOff) -ne 0) "exit $($p.ExitCode)"
     Stop-Process $server -Force; $p=Start-Process $exe '--commands' -PassThru -Wait; Check 'no server: nothing done' ($p.ExitCode -eq 30) "exit $($p.ExitCode)"
   }
   if($Part -eq 'chrome') {
@@ -116,5 +118,5 @@ try {
     if($r.message -match '^Installed') { $h=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().QueryHistory(0,3); Check "Windows' own history has it" ($h.Item(0).ClientApplicationID -eq 'AnySpace Endpoint' -and $h.Item(0).ResultCode -in 2,3) "$($h.Item(0).Title) result $($h.Item(0).ResultCode)"; Check 'a new report followed' ([bool](Heard '/report' | Where-Object { $_.at -gt (Heard '/agent/progress' | Select-Object -First 1).at })) }
   }
 } catch { $script:bad++; Write-Host "BAD  $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"; Picture 'stopped' }
-finally { Stop-Process $server -Force -ErrorAction SilentlyContinue; & "$env:SystemRoot\System32\shutdown.exe" /a 2>$null }
+finally { Stop-Process $server -Force -ErrorAction SilentlyContinue; CallOff | Out-Null }
 Write-Host "BAD: $script:bad"; exit [int]($script:bad -gt 0)

@@ -153,7 +153,7 @@ enum Agent {
             job.stop()
             unlink(job.file)
         }
-        [Place.program, Place.enrollment, Place.status].forEach { unlink($0) }
+        for file in [Place.program, Place.enrollment, Place.status] { unlink(file) }
         rmdir(Place.folder)
     }
 

@@ -34,6 +34,7 @@ jobs:
           sparse-checkout: |
             endpoint
       - name: Compile, to release and for the tests
+        id: compile
         run: |
           mkdir made heard; cd endpoint/macos
           swiftc -swift-version 5 -target ${{ matrix.target }} -O *.swift -o ../../made/AnySpaceMonitor
@@ -45,10 +46,10 @@ jobs:
       - name: 'Try: its windows, installing, updating, taking it off'
         run: $TRY heard/windows windows
       - name: 'Try: the orders'
-        if: '!cancelled()'
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: sudo /Library/PrivilegedHelperTools/com.naraihospitality.anyspace.endpoint --remove || true; $TRY heard/orders orders
       - name: 'Try: Chrome and macOS updates'
-        if: '!cancelled()'
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: sudo /Library/PrivilegedHelperTools/com.naraihospitality.anyspace.endpoint --remove || true; $TRY heard/updates updates
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
@@ -57,7 +58,7 @@ jobs:
           path: heard
           retention-days: 5
       - name: Put it into the app, and the app into its disk image
-        if: ${{ !cancelled() && matrix.app != 0 }}
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && matrix.app != 0 }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -74,7 +75,7 @@ jobs:
           strings -a /tmp/seen/AnySpace.app/Contents/Frameworks/App.framework/App | grep -c '^4\.0\.0$'; hdiutil detach /tmp/seen
           shasum -a 256 $FILE | tee $FILE.sha256; stat -f '%z bytes' $FILE
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: ${{ !cancelled() && matrix.app != 0 }}
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && matrix.app != 0 }}
         with:
           name: AnySpace-V4-mac-${{ matrix.kind }}
           path: AnySpace_Mac_*.dmg*

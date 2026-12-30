@@ -1,60 +1,43 @@
-import 'dart:async';
 import 'dart:io';
+
 import 'package:path/path.dart' as p;
 
-/// Native helper in the signed app bundle. No shell, remote command input or
-/// elevated service. Enrollment and pausing are deliberate local IT actions.
+enum MacMonitorState { upToDate, notEnrolled, older, unavailable }
+
+/// Monitoring on a Mac (endpoint/macos). The app only opens its windows: reporting, and taking the four
+/// commands of NHG OneSpace, is done by a program of its own in the background, also while AnySpace is closed.
 class MacAnySpaceMonitor {
-  static final MacAnySpaceMonitor instance = MacAnySpaceMonitor._();
-  MacAnySpaceMonitor._();
-  Timer? _timer;
-  bool _busy = false;
-  String get _helper =>
-      p.join(p.dirname(Platform.resolvedExecutable), 'AnySpaceMonitor');
+  static const _status = '/Library/Application Support/AnySpace Endpoint/status.json';
 
-  Future<int> _run(String mode) async {
-    if (!Platform.isMacOS) return 100;
+  static bool get isEnrolled => File(_status).existsSync();
+
+  static Future<ProcessResult?> _run(String mode) async {
+    if (!Platform.isMacOS) return null;
     try {
-      final result = await Process.run(_helper, [mode], runInShell: false);
-      return result.exitCode;
+      return await Process.run(
+          p.join(p.dirname(Platform.resolvedExecutable), 'AnySpaceMonitor'), [mode]);
     } catch (_) {
-      return 100;
+      return null;
     }
   }
 
-  Future<String> state() async {
-    switch (await _run('--status')) {
-      case 0: return 'Enrolled and enabled';
-      case 2: return 'Enrolled, reporting paused';
-      case 3: return 'Not enrolled';
-      default: return 'Monitoring unavailable; contact IT';
+  /// How it stands, and a sentence that says so.
+  static Future<(MacMonitorState, String)> state() async {
+    final result = await _run('--status');
+    final text = result == null ? '' : '${result.stdout}'.trim();
+    switch (result?.exitCode) {
+      case 0:
+        return (MacMonitorState.upToDate, text);
+      case 3:
+        return (MacMonitorState.notEnrolled, text);
+      case 4:
+        return (MacMonitorState.older, text);
+      default:
+        return (MacMonitorState.unavailable, 'Monitoring is not available here. Contact IT.');
     }
   }
 
-  void start() {
-    if (!Platform.isMacOS || _timer != null) return;
-    _timer = Timer.periodic(const Duration(minutes: 15), (_) => report());
-    report();
-  }
-
-  Future<void> report() async {
-    if (_busy || !Platform.isMacOS) return;
-    _busy = true;
-    try {
-      if (await _run('--status') == 0) await _run('--report');
-    } finally { _busy = false; }
-  }
-
-  Future<int> enroll() async {
-    final code = await _run('--enroll');
-    if (code == 0) { start(); unawaited(report()); }
-    return code;
-  }
-
-  Future<int> pause() => _run('--pause');
-  Future<int> resume() async {
-    final code = await _run('--resume');
-    if (code == 0) { start(); unawaited(report()); }
-    return code;
-  }
+  /// Asks for the enrollment code, the property and an administrator's password, in windows of its own.
+  /// A Mac that is enrolled already keeps its enrollment and only gets this version's background program.
+  static Future<void> enroll() => _run('--enroll');
 }

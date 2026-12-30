@@ -21,28 +21,31 @@ class _AnySpaceHealthState extends State<AnySpaceHealth> {
   File? _downloaded;
   bool _busy = false;
   bool _monitorBusy = false;
-  String _monitorState = 'Not checked';
+  MacMonitorState? _monitorState;
+  String _monitorText = 'Checking…';
+  double? _progress;
+
   @override
   void initState() {
     super.initState();
-    if (Platform.isMacOS) _monitorRefresh();
+    if (Platform.isMacOS) _readMonitor();
   }
-  Future<void> _monitorRefresh() async {
-    final state = await MacAnySpaceMonitor.instance.state();
-    if (mounted) setState(() => _monitorState = state);
+
+  Future<void> _readMonitor() async {
+    final (state, text) = await MacAnySpaceMonitor.state();
+    if (!mounted) return;
+    setState(() {
+      _monitorState = state;
+      _monitorText = text;
+    });
   }
-  Future<void> _monitorAction(String action) async {
+
+  Future<void> _enroll() async {
     setState(() => _monitorBusy = true);
-    try {
-      final monitor = MacAnySpaceMonitor.instance;
-      if (action == 'enroll') await monitor.enroll();
-      if (action == 'pause') await monitor.pause();
-      if (action == 'resume') await monitor.resume();
-      if (action == 'report') await monitor.report();
-      await _monitorRefresh();
-    } finally { if (mounted) setState(() => _monitorBusy = false); }
+    await MacAnySpaceMonitor.enroll();
+    await _readMonitor();
+    if (mounted) setState(() => _monitorBusy = false);
   }
-  double? _progress;
 
   bool get _canUpdate =>
       widget.allowUpdate &&
@@ -178,6 +181,48 @@ class _AnySpaceHealthState extends State<AnySpaceHealth> {
     }
   }
 
+  Widget _monitoring(BuildContext context) {
+    final button = switch (_monitorState) {
+      MacMonitorState.notEnrolled => 'Enroll this Mac',
+      MacMonitorState.older => 'Update monitoring',
+      _ => null,
+    };
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Monitoring', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 12),
+            Text(_monitorText),
+            const SizedBox(height: 12),
+            const Text('Once IT has enrolled it, this Mac reports hardware, software, macOS updates, '
+                'security settings and IP addresses to NHG OneSpace. From there IT can update macOS '
+                'and Google Chrome, restart or shut down this Mac. Nothing else can be run on it.'),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                if (button != null)
+                  FilledButton(
+                    onPressed: _monitorBusy ? null : _enroll,
+                    child: Text(button),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: _monitorBusy ? null : _readMonitor,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Refresh'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
@@ -187,7 +232,7 @@ class _AnySpaceHealthState extends State<AnySpaceHealth> {
         children: [
           Text('Health', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 16),
-          if (Platform.isMacOS) Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Endpoint monitoring', style: Theme.of(context).textTheme.titleMedium), Text(_monitorState), const Text('Reports while AnySpace is running after IT enrollment; no privileged service or automatic installation.'), Wrap(spacing: 8, children: [if (widget.allowUpdate) OutlinedButton(onPressed: _monitorBusy ? null : () => _monitorAction('enroll'), child: const Text('Enroll / choose property')), OutlinedButton(onPressed: _monitorBusy ? null : () => _monitorAction('pause'), child: const Text('Pause reporting')), if (widget.allowUpdate) OutlinedButton(onPressed: _monitorBusy ? null : () => _monitorAction('resume'), child: const Text('Resume reporting')), OutlinedButton(onPressed: _monitorBusy ? null : () => _monitorAction('report'), child: const Text('Report now')), OutlinedButton(onPressed: _monitorBusy ? null : _monitorRefresh, child: const Text('Refresh status'))])]))),
+          if (Platform.isMacOS) _monitoring(context),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(18),
@@ -199,7 +244,7 @@ class _AnySpaceHealthState extends State<AnySpaceHealth> {
                   const SizedBox(height: 12),
                   const Text('Current client release: V.$anySpaceProductVersion'),
                   Text(
-                    'Latest approved platform release: '
+                    'Latest approved release: '
                     '${_latest == null ? 'Not checked' : 'V.${_latest!.version}'}',
                   ),
                   const SizedBox(height: 12),

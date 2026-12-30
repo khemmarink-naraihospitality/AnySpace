@@ -1,4 +1,3 @@
-import 'package:flutter_hbb/desktop/widgets/mac_anyspace_monitor.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
@@ -13,6 +12,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
+import 'package:flutter_hbb/desktop/widgets/mac_anyspace_monitor.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
@@ -541,6 +541,16 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         return buildInstallCard("", "install_daemon_tip", "Install", () async {
           bind.mainIsInstalledDaemon(prompt: true);
         });
+      } else if (!isCardClosed &&
+          !MacAnySpaceMonitor.isEnrolled &&
+          bind.mainGetLocalOption(key: 'anyspace-enroll-card') != 'N') {
+        return buildInstallCard(
+            "Monitoring",
+            "This Mac is not enrolled in NHG OneSpace yet. IT needs an enrollment code for it.",
+            "Enroll", () async {
+          await MacAnySpaceMonitor.enroll();
+          if (mounted) setState(() {});
+        }, closeButton: true, closeOption: 'anyspace-enroll-card');
       }
       //// Disable microphone configuration for macOS. We will request the permission when needed.
       // else if ((await osxCanRecordAudio() !=
@@ -735,7 +745,6 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   @override
   void initState() {
     super.initState();
-    MacAnySpaceMonitor.instance.start();
     _updateTimer = periodic_immediate(const Duration(seconds: 1), () async {
       await gFFI.serverModel.fetchID();
       final error = await bind.mainGetError();

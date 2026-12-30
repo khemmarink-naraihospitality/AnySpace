@@ -8,10 +8,10 @@ import 'package:path/path.dart' as p;
 
 /// AnySpace's product release, independently of the RustDesk protocol version.
 /// This value must be bumped in each approved branded client release.
-const anySpaceProductVersion = '3.0.0';
+const anySpaceProductVersion = '4.0.0';
 final anySpaceReleaseManifest =
     Uri.https('nhgspace.com', '/anyspace/version.json');
-final anySpaceOfficialPage = Uri.https('nhgspace.com', '/anyspace');
+final anySpaceOfficialPage = Uri.https('nhgspace.com', '/download');
 
 String get anySpaceReleasePlatform {
   if (Platform.isMacOS) {
@@ -19,6 +19,13 @@ String get anySpaceReleasePlatform {
   }
   return 'windows_x64';
 }
+
+/// The file names on NHGspace's download page.
+final _installerNames = <String, String Function(String)>{
+  'windows_x64': (v) => 'AnySpace_V.$v-install.exe',
+  'macos_arm64': (v) => 'AnySpace_Mac_AppleSilicon_V.$v.dmg',
+  'macos_x64': (v) => 'AnySpace_Mac_Intel_V.$v.dmg',
+};
 
 const _maxManifestBytes = 16 * 1024;
 const _maxInstallerBytes = 250 * 1024 * 1024;
@@ -59,17 +66,18 @@ class AnySpaceRelease {
       throw const FormatException('Unsupported AnySpace release manifest.');
     }
     final version = json['version'];
-    if (!['windows_x64', 'macos_arm64', 'macos_x64'].contains(platform)) {
+    final name = _installerNames[platform];
+    if (name == null) {
       throw const FormatException('Unsupported release platform.');
     }
-    final windows = json[platform];
-    if (version is! String || windows is! Map<String, dynamic>) {
+    final details = json[platform];
+    if (version is! String || details is! Map<String, dynamic>) {
       throw const FormatException('Missing approved platform release.');
     }
     final parts = _versionParts(version);
-    final url = windows['url'];
-    final digest = windows['sha256'];
-    final size = windows['size'];
+    final url = details['url'];
+    final digest = details['sha256'];
+    final size = details['size'];
     if (url is! String ||
         digest is! String ||
         !_shaPattern.hasMatch(digest) ||
@@ -78,13 +86,11 @@ class AnySpaceRelease {
         size > _maxInstallerBytes) {
       throw const FormatException('Invalid platform release details.');
     }
-    // Accept the established V.3 spelling for a major release, or a fully
+    // Accept the established V.4 spelling for a major release, or a fully
     // versioned filename. Exact strings rule out redirects, credentials,
     // nonstandard ports, encoded paths, alternate hosts, and other executables.
-    final suffix = platform == 'windows_x64' ? '-install.exe' :
-        (platform == 'macos_arm64' ? '-mac-arm64.dmg' : '-mac-x64.dmg');
-    final full = 'https://nhgspace.com/download/AnySpace_V.$version$suffix';
-    final major = 'https://nhgspace.com/download/AnySpace_V.${parts.first}$suffix';
+    final full = 'https://nhgspace.com/download/${name(version)}';
+    final major = 'https://nhgspace.com/download/${name('${parts.first}')}';
     final isMajor = parts[1] == 0 && parts[2] == 0;
     if (url != full && !(isMajor && url == major)) {
       throw const FormatException('Installer is not on the approved download path.');

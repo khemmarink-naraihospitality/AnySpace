@@ -43,6 +43,8 @@ jobs:
           grep -q 'https://one.nhgspace.com/api/anyspace' AnySpaceMonitor && ! grep -q '127.0.0.1:8099' AnySpaceMonitor
           grep -q '127.0.0.1:8099' AnySpaceMonitorTest
           for f in *; do lipo -archs $f; ./$f --test-inventory; done
+      - name: Let the tests read and press the windows
+        run: sudo -E python3 endpoint/macos/tests/allow.py
       - name: 'Try: its windows, installing, updating, taking it off'
         run: $TRY heard/windows windows
       - name: 'Try: the orders'

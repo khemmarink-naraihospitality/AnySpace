@@ -8,16 +8,7 @@ at() { set -- $(frame AnySpace) "$@"; echo "window at $1 $2, $3 x $4: click $5 $
 hdiutil attach "$1" -readonly -mountpoint /tmp/image -quiet; picture image; ditto /tmp/image/AnySpace.app /Applications/AnySpace.app; hdiutil detach /tmp/image -quiet
 osascript -e 'tell application "Finder" to close every window'
 # What a person switches on in System Settings, and the password step.
-sudo python3 - <<'PY'
-import sqlite3, time
-db = sqlite3.connect('/Library/Application Support/com.apple.TCC/TCC.db')
-cols = [r[1] for r in db.execute("PRAGMA table_info(access)")]
-for service in ("ScreenCapture", "Accessibility", "ListenEvent", "PostEvent"):
-    row = {"service": "kTCCService" + service, "client": "com.naraihospitality.anyspace", "client_type": 0, "auth_value": 2, "auth_reason": 4, "auth_version": 1,
-           "indirect_object_identifier_type": 0, "indirect_object_identifier": "UNUSED", "flags": 0, "last_modified": int(time.time()), "boot_uuid": "UNUSED", "last_reminded": 0}
-    db.execute(f"INSERT OR REPLACE INTO access ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [row.get(c) for c in cols])
-db.commit()
-PY
+sudo -E python3 "$HERE/allow.py" com.naraihospitality.anyspace
 sudo security authorizationdb write system.privilege.admin allow
 open /Applications/AnySpace.app; picture first 25
 at 99 504; picture service 15                       # the card that installs the service that starts with the Mac

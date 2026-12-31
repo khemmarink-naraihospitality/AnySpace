@@ -15,7 +15,7 @@ FOLDER = "/Library/Application Support/AnySpace Endpoint"
 TOOL = "/Library/PrivilegedHelperTools/com.naraihospitality.anyspace.endpoint"
 JOBS = {"com.naraihospitality.anyspace.report": ("--report", 900), "com.naraihospitality.anyspace.commands": ("--commands", 300)}
 CHROME = "/Applications/Google Chrome.app"
-bad = 0
+bad, refused = 0, ""
 
 
 def run(*words, **more):
@@ -48,6 +48,8 @@ def picture(name):
 
 def events(script):
     answer = run("osascript", "-e", f'tell application "System Events"\n{script}\nend tell', timeout=40)
+    global refused
+    refused = answer.stderr.strip()
     return answer.stdout.strip() if answer.returncode == 0 else None
 
 
@@ -63,13 +65,15 @@ def window(process, text, seconds=60):
             return said
         time.sleep(1)
     picture("no-window")
-    raise SystemExit(f"BAD  no window of {process} that says '{text}': {words(process)}")
+    print("       on the screen:", events('get name of every process whose background only is false or name contains "AnySpace"'), refused)
+    print("       in its window:", events(f'tell process "{process}" to get entire contents of window 1'), refused)
+    raise SystemExit(f"BAD  no window of {process} that says '{text}': {words(process)} ({refused})")
 
 
 def press(process, button):
     if events(f'tell process "{process}" to click button "{button}" of window 1') is None:
         picture("no-button")
-        raise SystemExit(f"BAD  no button '{button}'")
+        raise SystemExit(f"BAD  no button '{button}' ({refused})")
     time.sleep(1)
 
 
@@ -246,7 +250,9 @@ def updates_part():
 os.makedirs(OUT, exist_ok=True)
 # On this throwaway Mac only: an administrator's password is not asked for, everything else is as it is.
 print(root("security", "authorizationdb", "write", "system.privilege.admin", "allow").stderr.strip())
-stand_in = subprocess.Popen([sys.executable, os.path.join(HERE, "../../windows/tests/stand_in.py"), OUT])
+# Without looking up this Mac's name, for which macOS asks whether Python may search the network.
+stand_in = subprocess.Popen([sys.executable, "-c", "import runpy, socket, sys; socket.getfqdn = lambda name='': name; sys.argv = sys.argv[1:]; "
+                             "runpy.run_path(sys.argv[0], run_name='__main__')", os.path.join(HERE, "../../windows/tests/stand_in.py"), OUT])
 time.sleep(1)
 try:
     {"windows": windows_part, "orders": lambda: orders_part(stand_in), "updates": updates_part}[PART]()
@@ -256,5 +262,7 @@ except SystemExit as stopped:
 finally:
     call_off()
     stand_in.kill()
+    run("pkill", "-x", os.path.basename(PROGRAM))
+    run("pkill", "-f", TOOL + " --notice")
 print("BAD:", bad)
 sys.exit(bad > 0)

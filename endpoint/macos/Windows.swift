@@ -15,6 +15,8 @@ enum Window {
         holder.submenu = edit
         menu.addItem(holder)
         app.mainMenu = menu
+        // Without this macOS shows the window, but neither a screen reader nor anything else can read or press it.
+        app.finishLaunching()
     }
 
     /// The number of the button pressed.

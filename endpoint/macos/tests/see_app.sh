@@ -11,7 +11,7 @@ osascript -e 'tell application "Finder" to close every window'
 sudo -E python3 "$HERE/allow.py" com.naraihospitality.anyspace
 sudo security authorizationdb write system.privilege.admin allow
 open /Applications/AnySpace.app; picture first 25
-at 99 504; picture service 15                       # the card that installs the service that starts with the Mac
+at 101 440; picture service 15                      # the card that installs the service that starts with the Mac
 ls /Library/LaunchDaemons /Library/LaunchAgents | grep -i anyspace
 pkill -x AnySpace; sleep 3; open /Applications/AnySpace.app; picture monitoring 20   # then the Monitoring card
 at 99 504; picture enroll 8

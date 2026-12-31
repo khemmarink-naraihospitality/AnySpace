@@ -19,10 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # app: the artifact of anyspace-v4-clients.yml with this kind's app, and its sum. 0 while there is none.
+        # app: the artifact of anyspace-v4-clients.yml with this kind's app, and its sum.
         include:
-          - { kind: AppleSilicon, os: macos-26, arch: arm64, target: arm64-apple-macos12.3, app: 0, sum: '' }
-          - { kind: Intel, os: macos-15-intel, arch: x86_64, target: x86_64-apple-macos10.15, app: 0, sum: '' }
+          - { kind: AppleSilicon, os: macos-26, arch: arm64, target: arm64-apple-macos12.3, app: 18233181503, sum: 97c62e2755cf00abcbddd54e015de0d9880dc5ae9bcfeba86891cf03b5e5ff80 }
+          - { kind: Intel, os: macos-15-intel, arch: x86_64, target: x86_64-apple-macos10.15, app: 18234208520, sum: 922e1700333a920959b07291163201c6ffa961b15946300ccf5e94dc10e5adf8 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     env:
@@ -58,7 +58,7 @@ jobs:
           path: heard
           retention-days: 5
       - name: Put it into the app, and the app into its disk image
-        if: ${{ !cancelled() && steps.compile.outcome == 'success' && matrix.app != 0 }}
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -75,9 +75,20 @@ jobs:
           strings -a /tmp/seen/AnySpace.app/Contents/Frameworks/App.framework/App | grep -c '^4\.0\.0$'; hdiutil detach /tmp/seen
           shasum -a 256 $FILE | tee $FILE.sha256; stat -f '%z bytes' $FILE
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: ${{ !cancelled() && steps.compile.outcome == 'success' && matrix.app != 0 }}
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         with:
           name: AnySpace-V4-mac-${{ matrix.kind }}
           path: AnySpace_Mac_*.dmg*
           if-no-files-found: error
           retention-days: 60
+      - name: Open the finished app as a person would, and take pictures
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        run: bash endpoint/macos/tests/see_app.sh AnySpace_Mac_${{ matrix.kind }}_V.4.dmg seen
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() }}
+        with:
+          name: seen-${{ matrix.kind }}
+          path: seen
+          retention-days: 5

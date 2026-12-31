@@ -14,9 +14,8 @@ concurrency:
   cancel-in-progress: true
 env:
   # The remote desktop program, from a run of anyspace-v4-clients.yml.
-  CLIENT: '17823495999'
-  CLIENT_SHA: 69027bc12ff8ef0897abe94408226e6c27af3844e4c51404f47052a0c26a674d
-  REHEARSAL: 'yes' # with version 3's remote desktop program, until version 4's is built
+  CLIENT: '18233476753'
+  CLIENT_SHA: 1e3d1e7e3448ec3c376d56d634b879614a2059a46397f9700d720c09112bee47
 jobs:
   build:
     runs-on: windows-2022
@@ -67,7 +66,7 @@ jobs:
           $code="$env:ProgramFiles/AnySpace/data/app.so"
           for ($i=0; $i -lt 120 -and -not ((Test-Path $code) -and (Get-Service AnySpace -ErrorAction SilentlyContinue).Status -eq 'Running'); $i++) { Start-Sleep 1 }
           Get-Service AnySpace | Format-List Name,Status,StartType
-          $sha=(Get-FileHash $code).Hash.ToLowerInvariant(); if ([Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($code)) -notmatch '4\.0\.0' -and -not $env:REHEARSAL) { throw 'It does not call itself version 4.' }
+          $sha=(Get-FileHash $code).Hash.ToLowerInvariant(); if ([Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($code)) -notmatch '4\.0\.0') { throw 'It does not call itself version 4.' }
           "REMOTE_CODE_SHA=$sha" >> $env:GITHUB_ENV; "after $i s; its code: $sha"
       - name: Compile the installer, and one with the test program in it
         shell: powershell

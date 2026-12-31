@@ -214,12 +214,23 @@ def orders_part(server):
     check("no server: nothing done", root(TOOL, "--commands").returncode == 30)
 
 
-def chrome_open():
-    """The number of the Chrome that is open, opened first if need be; "" when it does not stay open."""
-    if not run("pgrep", "-x", "Google Chrome").stdout:
-        run("open", "-a", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check", "about:blank")
-        time.sleep(12)
-    return run("pgrep", "-x", "Google Chrome").stdout.strip()
+def chrome():
+    """The number of the Chrome that is in use, or ""."""
+    return next(iter(run("pgrep", "-x", "Google Chrome").stdout.split()), "")
+
+
+def open_chrome():
+    """As its own program: macOS's first look at an app this size can take minutes on these machines."""
+    root("xattr", "-dr", "com.apple.quarantine", CHROME)
+    subprocess.Popen([CHROME + "/Contents/MacOS/Google Chrome", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
+                      f"--user-data-dir={OUT}-profile", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    for _ in range(90):
+        if events('tell process "Google Chrome" to get count of windows') not in (None, "0"):
+            break
+        time.sleep(1)
+    time.sleep(10)
+    picture("chrome-before")
+    return chrome()
 
 
 def updates_part():
@@ -227,13 +238,13 @@ def updates_part():
     now = version()
     print("       Chrome here:", now)
     had = os.path.exists("/Library/Google/GoogleSoftwareUpdate/GoogleSoftwareUpdate.bundle")
-    was = chrome_open()  # untouched, as on anybody's Mac, and in use
+    was = open_chrome()  # untouched, as on anybody's Mac, and in use
     check("Chrome is open", bool(was), was)
     x = order("update_chrome", seconds=600)
     check(f"Chrome as it is here, {'with' if had else 'without'} an updater for everybody", x["status"] == "done", version())
     newest = version()
     time.sleep(20)
-    now_open = chrome_open()
+    now_open = chrome()
     picture("chrome-after")
     check(f"the Chrome in use goes on, undisturbed ({now} -> {newest})", was == now_open, f"{was} -> {now_open}")
     run("pkill", "-x", "Google Chrome")

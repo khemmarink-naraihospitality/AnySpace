@@ -214,25 +214,37 @@ def orders_part(server):
     check("no server: nothing done", root(TOOL, "--commands").returncode == 30)
 
 
+def chrome_open():
+    """The number of the Chrome that is open, opened first if need be; "" when it does not stay open."""
+    if not run("pgrep", "-x", "Google Chrome").stdout:
+        run("open", "-a", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check", "about:blank")
+        time.sleep(12)
+    return run("pgrep", "-x", "Google Chrome").stdout.strip()
+
+
 def updates_part():
     enroll()
     now = version()
     print("       Chrome here:", now)
     had = os.path.exists("/Library/Google/GoogleSoftwareUpdate/GoogleSoftwareUpdate.bundle")
+    was = chrome_open()  # untouched, as on anybody's Mac, and in use
+    check("Chrome is open", bool(was), was)
     x = order("update_chrome", seconds=600)
     check(f"Chrome as it is here, {'with' if had else 'without'} an updater for everybody", x["status"] == "done", version())
     newest = version()
-    for times in (1, 2):
-        for key in ("CFBundleShortVersionString", "KSVersion"):
-            root("plutil", "-replace", key, "-string", "120.0.6099.71", CHROME + "/Contents/Info.plist")
-        if times == 2:
-            run("open", "-a", "Google Chrome", "--args", "--no-first-run", "about:blank")
-            time.sleep(8)
-        x = order("update_chrome", seconds=600)
-        check("an old Chrome is brought up to date" + (" while it is open" if times == 2 else ""),
-              x["status"] == "done" and "it was 120" in x["message"] and version() == newest, version())
-        check("... with Google's signature on it", run("codesign", "--verify", "--deep", CHROME, timeout=300).returncode == 0)
-    check("... and still open", bool(run("pgrep", "-x", "Google Chrome").stdout))
+    time.sleep(20)
+    now_open = chrome_open()
+    picture("chrome-after")
+    check(f"the Chrome in use goes on, undisturbed ({now} -> {newest})", was == now_open, f"{was} -> {now_open}")
+    run("pkill", "-x", "Google Chrome")
+    time.sleep(5)
+    # Its number is changed here, so this one is not opened: its own signature no longer fits it.
+    for key in ("CFBundleShortVersionString", "KSVersion"):
+        root("plutil", "-replace", key, "-string", "120.0.6099.71", CHROME + "/Contents/Info.plist")
+    x = order("update_chrome", seconds=600)
+    check("an old Chrome is brought up to date",
+          x["status"] == "done" and "it was 120" in x["message"] and version() == newest, version())
+    check("... with Google's signature on it", run("codesign", "--verify", "--deep", CHROME, timeout=300).returncode == 0)
     x = order("update_chrome", seconds=300)
     check("and then it is the newest", x["status"] == "done" and "newest" in x["message"])
     x = order("update_macos", seconds=2700)
@@ -261,6 +273,8 @@ except SystemExit as stopped:
     bad += 1
 finally:
     call_off()
+    for folder in (os.path.expanduser("~/Library/Logs/DiagnosticReports"), "/Library/Logs/DiagnosticReports"):
+        root("sh", "-c", f'cp "{folder}"/*Chrome* "{folder}"/*AnySpace* "{OUT}"/ 2>/dev/null; chmod -R a+r "{OUT}"')
     stand_in.kill()
     run("pkill", "-x", os.path.basename(PROGRAM))
     run("pkill", "-f", TOOL + " --notice")

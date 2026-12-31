@@ -7,6 +7,8 @@ frame() { osascript -e "tell application \"System Events\" to tell process \"$1\
 at() { set -- $(frame AnySpace) "$@"; echo "window at $1 $2, $3 x $4: click $5 $6"; $CLICK $(($1 + $5)) $(($2 + $6)); } # from the window's corner
 hdiutil attach "$1" -readonly -mountpoint /tmp/image -quiet; picture image; ditto /tmp/image/AnySpace.app /Applications/AnySpace.app; hdiutil detach /tmp/image -quiet
 osascript -e 'tell application "Finder" to close every window'
+# As a Mac nobody has enrolled, whatever the tests before this left behind.
+sudo /Library/PrivilegedHelperTools/com.naraihospitality.anyspace.endpoint --remove; killall "System Settings" "Problem Reporter" "Google Chrome" 2>/dev/null
 # What a person switches on in System Settings, and the password step.
 sudo -E python3 "$HERE/allow.py" com.naraihospitality.anyspace
 sudo security authorizationdb write system.privilege.admin allow

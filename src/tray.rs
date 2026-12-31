@@ -51,7 +51,9 @@ fn make_tray() -> hbb_common::ResultType<()> {
     }
 
     let (icon_rgba, icon_width, icon_height) = {
-        let image = load_icon_from_asset()
+        // The menu bar of a Mac shows only the shape: the app's own picture, a full tile, came out as a black square.
+        let own = if cfg!(target_os = "macos") { None } else { load_icon_from_asset() };
+        let image = own
             .unwrap_or(image::load_from_memory(icon).context("Failed to open icon path")?)
             .into_rgba8();
         let (width, height) = image.dimensions();

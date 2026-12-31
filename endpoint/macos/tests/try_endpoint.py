@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -223,7 +224,7 @@ def open_chrome():
     """As its own program: macOS's first look at an app this size can take minutes on these machines."""
     root("xattr", "-dr", "com.apple.quarantine", CHROME)
     subprocess.Popen([CHROME + "/Contents/MacOS/Google Chrome", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
-                      f"--user-data-dir={OUT}-profile", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                      "--user-data-dir=" + tempfile.mkdtemp(), "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     for _ in range(90):
         if events('tell process "Google Chrome" to get count of windows') not in (None, "0"):
             break
@@ -231,6 +232,17 @@ def open_chrome():
     time.sleep(10)
     picture("chrome-before")
     return chrome()
+
+
+def updater_says():
+    """What passed between Google's updater and Google: whether a newer Chrome was offered, and what became of it."""
+    log = root("cat", "/Library/Application Support/Google/GoogleUpdater/updater.log").stdout
+    with open(f"{OUT}/updater.log", "w") as f:
+        f.write(log)
+    for l in log.splitlines():
+        if '"updatecheck"' in l or "errorcode" in l or "ERROR:" in l or "nstaller" in l and "exit" in l:
+            offered = re.search(r'"nextversion":"[^"]*"|"status":"noupdate"', l)
+            print("       google:", l[:60] if offered else l[:500], offered and offered.group(0), flush=True)
 
 
 def updates_part():
@@ -242,11 +254,12 @@ def updates_part():
     check("Chrome is open", bool(was), was)
     x = order("update_chrome", seconds=600)
     check(f"Chrome as it is here, {'with' if had else 'without'} an updater for everybody", x["status"] == "done", version())
-    newest = version()
+    updater_says()
+    check("... and it is really a newer one, where Google has one", version() != now or "newest" in x["message"], x["message"])
     time.sleep(20)
     now_open = chrome()
     picture("chrome-after")
-    check(f"the Chrome in use goes on, undisturbed ({now} -> {newest})", was == now_open, f"{was} -> {now_open}")
+    check(f"the Chrome in use goes on, undisturbed ({now} -> {version()})", was == now_open, f"{was} -> {now_open}")
     run("pkill", "-x", "Google Chrome")
     time.sleep(5)
     # Its number is changed here, so this one is not opened: its own signature no longer fits it.
@@ -254,9 +267,10 @@ def updates_part():
         root("plutil", "-replace", key, "-string", "120.0.6099.71", CHROME + "/Contents/Info.plist")
     x = order("update_chrome", seconds=600)
     check("an old Chrome is brought up to date",
-          x["status"] == "done" and "it was 120" in x["message"] and version() == newest, version())
+          x["status"] == "done" and "it was 120" in x["message"] and not version().startswith("120."), version())
     check("... with Google's signature on it", run("codesign", "--verify", "--deep", CHROME, timeout=300).returncode == 0)
     x = order("update_chrome", seconds=300)
+    updater_says()
     check("and then it is the newest", x["status"] == "done" and "newest" in x["message"])
     x = order("update_macos", seconds=2700)
     check("macOS's updates to the end", x["status"] == "done" and re.search(r"^(Installed \d|Nothing to install|macOS)", x["message"]))

@@ -80,11 +80,21 @@ enum Commands {
         guard updaterHasChrome() || (setUpdaterUp() && updaterHasChrome()) else {
             return finish(false, "Google's updater could not be set up on this Mac. Install the newest Chrome on it by hand once.")
         }
-        let answer = Tool.run(ksadmin, ["--system-store", "--install", "--productid", "com.google.Chrome", "--user-initiated"], 1800)
+        // It ends with 0 also when installing went wrong. "Finished updating" says that there was something to
+        // install, so an unchanged Chrome after that is not the newest one: once more, then say so.
+        var answer: Tool.Answer?, tried = false
+        for time in 1...2 {
+            if time > 1 { Thread.sleep(forTimeInterval: 30) }
+            answer = Tool.run(ksadmin, ["--system-store", "--install", "--productid", "com.google.Chrome", "--user-initiated"], 1800, errors: true)
+            tried = answer?.text.contains("Finished updating") == true
+            if !tried || chromeVersion() != before { break }
+        }
         if let after = chromeVersion(), after != before {
             let open = Tool.run("/usr/bin/pgrep", ["-x", "Google Chrome"], 20)?.code == 0
             report()
             finish(true, "Chrome \(after) installed, it was \(before)." + (open ? " Whoever has it open gets it the next time Chrome is opened." : ""))
+        } else if tried {
+            finish(false, "There is a newer Chrome, but Google's updater could not install it. It is still \(before). Try again later, or restart this Mac first.")
         } else if answer?.code == 0 {
             finish(true, "Chrome \(before) is the newest version.")
         } else {
